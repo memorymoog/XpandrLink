@@ -1,0 +1,55 @@
+name: Windows VST3
+
+# Produces an installable Windows build on every push, on any branch.
+# Download it from the run's Artifacts section.
+on:
+  push:
+  workflow_dispatch:
+
+env:
+  JUCE_TAG: "8.0.12" # keep in sync with build.yml
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout XpandrLink
+        uses: actions/checkout@v4
+        with:
+          path: XpandrLink
+
+      - name: Checkout JUCE (sibling directory, pinned)
+        uses: actions/checkout@v4
+        with:
+          repository: juce-framework/JUCE
+          ref: ${{ env.JUCE_TAG }}
+          path: JUCE
+
+      - name: Configure
+        working-directory: XpandrLink
+        run: cmake -B build/win -A x64
+
+      - name: Build VST3, Standalone and Tests
+        working-directory: XpandrLink
+        run: cmake --build build/win --config Release --target XpandrLink_VST3 XpandrLink_Standalone XpandrLink_Tests -j 4
+
+      - name: Run Tests
+        working-directory: XpandrLink
+        run: ctest --test-dir build/win -C Release --output-on-failure
+
+      - name: Collect files
+        shell: pwsh
+        working-directory: XpandrLink
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          $rel = "build/win/XpandrLink_artefacts/Release"
+          Copy-Item -Recurse "$rel/VST3/XpandrLink.vst3" dist/
+          Copy-Item "$rel/Standalone/XpandrLink.exe" dist/
+          Copy-Item packaging/winsetup_XpandrLink.bat, LICENSE dist/
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: XpandrLink-Windows
+          path: XpandrLink/dist
+          if-no-files-found: error
