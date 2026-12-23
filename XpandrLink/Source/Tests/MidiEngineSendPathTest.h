@@ -76,8 +76,12 @@ public:
 
             engine.sendAllNotesOff();
 
-            expectEquals((int)mock.sentMessages.size(), 1);
-            expect(mock.sentMessages[0].isAllNotesOff());
+            expectEquals((int)mock.sentMessages.size(), 16, "one per MIDI channel");
+            for (int ch = 1; ch <= 16; ++ch)
+            {
+                expect(mock.sentMessages[(size_t)(ch - 1)].isAllNotesOff());
+                expectEquals(mock.sentMessages[(size_t)(ch - 1)].getChannel(), ch);
+            }
         }
 
         beginTest("sendTuneAll sends the MIDI Tune Request (0xF6) immediately");

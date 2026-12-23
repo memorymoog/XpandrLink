@@ -40,6 +40,8 @@ public:
     // Called when the user clicks a param to select it as the current mod destination.
     // Pass -1 to clear the filter (show first 6 active mods from all destinations).
     void setCurrentDestination(int destIdx);
+    int  getCurrentDestination() const { return currentDestIdx; }
+    juce::String getCurrentDestinationName() const { return currentDestName; }
 
     std::function<void(int srcIdx, int destIdx)> onRemoveRequested;
     std::function<void(int srcIdx, int destIdx, int newAmount)> onAmountChanged;
@@ -72,6 +74,7 @@ public:
 
 private:
     MidiEngine* engine = nullptr;
+    juce::Rectangle<int> destBoxBounds() const;
     int currentDestIdx = -1;
     juce::String currentDestName { "--------" };
 

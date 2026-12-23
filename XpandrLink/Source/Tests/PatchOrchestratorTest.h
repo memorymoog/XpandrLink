@@ -122,9 +122,9 @@ public:
             orch.applyPatch({ {2, 10} }, mod);
 
             // sendAllNotesOff() sends synchronously (no queue); sendPatchToSynth() enqueues.
-            // Immediately after applyPatch() returns, only the All-Notes-Off should be on the wire.
-            expectEquals((int)mock.sentMessages.size(), 1, "All-Notes-Off sends immediately; the patch dump is still queued");
-            expect(mock.sentMessages[0].isAllNotesOff(), "the one immediate message must be All-Notes-Off (TASK-07 stuck-note fix)");
+            // Immediately after applyPatch() returns, only the All-Notes-Offs (one per channel) are on the wire.
+            expectEquals((int)mock.sentMessages.size(), 16, "All-Notes-Off sends immediately; the patch dump is still queued");
+            for (const auto& m : mock.sentMessages) expect(m.isAllNotesOff(), "every immediate message must be All-Notes-Off (TASK-07 stuck-note fix)");
 
             // Drain the queue to observe the patch dump land afterward.
             for (int elapsed = 0; elapsed < 400; elapsed += 10)
@@ -134,8 +134,8 @@ public:
             }
             engine.drainSendQueueForTest();
 
-            expect(mock.sentMessages.size() >= 2, "the queued patch dump must eventually reach the wire too");
-            auto& dump = mock.sentMessages[1];
+            expect(mock.sentMessages.size() >= 17, "the queued patch dump must eventually reach the wire too");
+            auto& dump = mock.sentMessages[16];
             expect(dump.isSysEx(), "the queued message is the patch dump SysEx");
             // getSysExData() is F0-stripped by MidiEngine::sendSysex/createSysExMessage, so the
             // program-number byte at full-sysex offset 5 lands at getSysExData()[4] (see
@@ -165,8 +165,9 @@ public:
             }
             engine.drainSendQueueForTest();
 
-            expect(!mock.sentMessages.empty(), "revert must actually send the restored patch");
-            auto& dump = mock.sentMessages[0];
+            expect(mock.sentMessages.size() >= 17, "revert must release notes, then send the restored patch");
+            expect(mock.sentMessages[0].isAllNotesOff());
+            auto& dump = mock.sentMessages[16];
             expect(dump.isSysEx(), "revert sends the restored patch as a SysEx dump");
             expectEquals((int)dump.getSysExData()[4], Oberheim::kScratchpadProgram,
                         "revert also routes through the scratchpad slot, same as any other load");

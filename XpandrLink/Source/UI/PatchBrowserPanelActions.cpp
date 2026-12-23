@@ -20,56 +20,29 @@ void PatchBrowserPanel::doImport()
         | juce::FileBrowserComponent::canSelectMultipleItems,
         [safe](const juce::FileChooser& fc) {
             if (!safe) return;
-            safe->importNextWithPrompt(fc.getResults(), 0, 0);
+            safe->importFiles(fc.getResults());
         });
 }
 
-// Import the selected files one at a time, prompting for a description before each
-// (default = the file's name). Cancel on a prompt aborts the remaining imports.
-void PatchBrowserPanel::importNextWithPrompt(juce::Array<juce::File> files, int index, int importedTotal)
+// Import everything that was selected in one go, with no per-file dialogs. Descriptions
+// default to the file name and can be edited afterwards, once a patch has been heard.
+void PatchBrowserPanel::importFiles(const juce::Array<juce::File>& files)
 {
-    // Skip any non-patch files up front.
-    while (index < files.size() && PatchLibrary::patchCountInFile(files[index]) <= 0)
-        ++index;
+    if (files.isEmpty()) return;   // file chooser was cancelled
 
-    if (index >= files.size())
+    int patches = 0, failed = 0;
+    for (const auto& f : files)
     {
-        if (importedTotal > 0) {
-            applyFilter();
-            statusLabel_.setText("Imported " + juce::String(importedTotal) + " patch"
-                                 + (importedTotal != 1 ? "es" : ""), juce::dontSendNotification);
-        } else {
-            statusLabel_.setText("Import failed — no valid patches found", juce::dontSendNotification);
-        }
-        return;
+        const int added = library_.importFile(f, f.getFileNameWithoutExtension());
+        if (added > 0) patches += added; else ++failed;
     }
 
-    juce::File f = files[index];
-    int n = PatchLibrary::patchCountInFile(f);
-    juce::String title = (n == 1) ? "Import Patch"
-                                  : "Import Bank (" + juce::String(n) + " patches)";
-
-    auto* alert = new juce::AlertWindow(title, "Enter a description for this "
-                                        + juce::String(n == 1 ? "patch" : "bank") + ":",
-                                        juce::MessageBoxIconType::NoIcon);
-    alert->addTextEditor("desc", f.getFileNameWithoutExtension(), "Description:");
-    alert->addButton("OK",     1, juce::KeyPress(juce::KeyPress::returnKey));
-    alert->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
-
-    juce::Component::SafePointer<PatchBrowserPanel> safe(this);
-    alert->enterModalState(true,
-        juce::ModalCallbackFunction::create([safe, alert, files, index, importedTotal, f](int result) {
-            if (!safe) { delete alert; return; }
-            if (result == 1) {
-                juce::String desc = alert->getTextEditorContents("desc").trim();
-                int added = safe->library_.importFile(f, desc);
-                delete alert;
-                safe->importNextWithPrompt(files, index + 1, importedTotal + added);
-            } else {
-                delete alert;   // Cancel → stop here, report what was imported so far
-                safe->importNextWithPrompt(files, files.size(), importedTotal);
-            }
-        }), true);
+    applyFilter();
+    juce::String msg = "Imported " + juce::String(patches) + (patches == 1 ? " patch" : " patches");
+    if (failed > 0)
+        msg += ", skipped " + juce::String(failed) + (failed == 1 ? " file" : " files")
+             + " with no Xpander patches";
+    statusLabel_.setText(msg, juce::dontSendNotification);
 }
 
 void PatchBrowserPanel::doSaveCurrent()
@@ -93,38 +66,66 @@ void PatchBrowserPanel::doSaveCurrent()
 void PatchBrowserPanel::doSaveAs()
 {
     if (!getCurrentSysex) return;
-    juce::String cur = getCurrentPatchName ? getCurrentPatchName() : "UNTITLED";
-    juce::String suggested = (cur + " 2").substring(0, 8).trim();
+    promptSaveAs(library_.suggestUniqueName(getCurrentPatchName ? getCurrentPatchName() : "UNTITLED"));
+}
 
+void PatchBrowserPanel::promptSaveAs(const juce::String& suggested)
+{
     auto* alert = new juce::AlertWindow("Save As",
-                                        "Save the current patch as a new copy (max 8 chars):",
+                                        "Save the current patch as a new copy.\n"
+                                        "The Xpander allows 8 characters.",
                                         juce::MessageBoxIconType::NoIcon);
     alert->addTextEditor("name", suggested, "Name:");
-    alert->addButton("OK",     1, juce::KeyPress(juce::KeyPress::returnKey));
+    // Stop typing at 8 characters rather than silently cutting the name down later.
+    if (auto* ed = alert->getTextEditor("name")) ed->setInputRestrictions(8);
+    alert->addButton("Save",   1, juce::KeyPress(juce::KeyPress::returnKey));
     alert->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
 
     juce::Component::SafePointer<PatchBrowserPanel> safe(this);
     alert->enterModalState(true,
         juce::ModalCallbackFunction::create([safe, alert](int result) {
-            if (!safe) { delete alert; return; }
-            if (result == 1 && safe->getCurrentSysex) {
-                juce::String newName = alert->getTextEditorContents("name").toUpperCase().substring(0, 8).trim();
-                if (newName.isNotEmpty()) {
-                    auto sysex = safe->getCurrentSysex();
-                    int idx = safe->library_.saveCurrentPatch(sysex, newName);
-                    if (idx >= 0) {
-                        safe->applyFilter();
-                        // Adopt the new name in the editor — the patch buffer is now this copy.
-                        if (safe->onPatchRenamed) safe->onPatchRenamed(newName);
-                        safe->statusLabel_.setText("Saved copy: " + safe->library_.getPatch(idx).name,
-                                                   juce::dontSendNotification);
-                    } else {
-                        safe->statusLabel_.setText("Save As failed", juce::dontSendNotification);
-                    }
-                }
-            }
+            const auto newName = PatchLibrary::normaliseName(alert->getTextEditorContents("name"));
             delete alert;
+            if (!safe || result != 1 || newName.isEmpty()) return;
+            if (safe->library_.findByName(newName) >= 0) safe->confirmReplace(newName);
+            else                                         safe->saveCopyAs(newName);
         }), true);
+}
+
+void PatchBrowserPanel::confirmReplace(const juce::String& name)
+{
+    auto* alert = new juce::AlertWindow("Replace Patch?",
+                                        "The library already has a patch named \"" + name + "\".\n"
+                                        "Replacing it cannot be undone.",
+                                        juce::MessageBoxIconType::WarningIcon);
+    alert->addButton("Choose Another Name", 2, juce::KeyPress(juce::KeyPress::returnKey));
+    alert->addButton("Replace", 1);
+    alert->addButton("Cancel",  0, juce::KeyPress(juce::KeyPress::escapeKey));
+
+    juce::Component::SafePointer<PatchBrowserPanel> safe(this);
+    alert->enterModalState(true,
+        juce::ModalCallbackFunction::create([safe, alert, name](int result) {
+            delete alert;
+            if (!safe) return;
+            if (result == 1)      safe->saveCopyAs(name);
+            else if (result == 2) safe->promptSaveAs(safe->library_.suggestUniqueName(name));
+        }), true);
+}
+
+void PatchBrowserPanel::saveCopyAs(const juce::String& newName)
+{
+    if (!getCurrentSysex) return;
+    const int idx = library_.saveCurrentPatch(getCurrentSysex(), newName);
+    if (idx < 0)
+    {
+        statusLabel_.setText("Save As failed", juce::dontSendNotification);
+        return;
+    }
+    const juce::String savedName = library_.getPatch(idx).name;
+    applyFilter();
+    // Adopt the new name in the editor — the patch buffer is now this copy.
+    if (onPatchRenamed) onPatchRenamed(newName);
+    statusLabel_.setText("Saved copy: " + savedName, juce::dontSendNotification);
 }
 
 void PatchBrowserPanel::doRename()

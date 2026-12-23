@@ -82,6 +82,7 @@ void PatchOrchestrator::revert()
     if (revertSysex_.size() != 399) return;
     midiEngine_.setCachedPatch(revertSysex_);
     midiEngine_.broadcastCachedPatch();
+    midiEngine_.sendAllNotesOff();
     midiEngine_.sendPatchToSynth();
     revertSysex_.clear();
 }

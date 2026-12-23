@@ -31,6 +31,7 @@ EditorTabComponent::EditorTabComponent(MidiEngine& e, ModAssignmentLogic& modLog
         saveSettings();
         int progNum = programSelector.getSelectedId() - 1;
         titleBar_->setProgramNumber(progNum);
+        midiEngine.sendAllNotesOff();
         midiEngine.sendProgramChange(progNum);
         juce::Component::SafePointer<EditorTabComponent> safeThis(this);
         juce::Timer::callAfterDelay(100, [safeThis, progNum] {
@@ -239,13 +240,14 @@ EditorTabComponent::EditorTabComponent(MidiEngine& e, ModAssignmentLogic& modLog
     modAssignmentLogic.onModulationAssigned = [this](int srcIdx, int destIdx, int amount) {
         juce::Component::SafePointer<EditorTabComponent> safeThis(this);
         juce::MessageManager::callAsync([safeThis, srcIdx, destIdx, amount] {
-            if (safeThis == nullptr) return;
-            // Compute the next available idSource from current panel state BEFORE adding.
-            int nextIdSrc = safeThis->voiceArch->getNextIdSourceForDest(destIdx);
-            safeThis->midiEngine.addModulation(srcIdx, destIdx, amount, nextIdSrc);
-            safeThis->voiceArch->addModulationEntry(srcIdx, destIdx, amount, nextIdSrc);
-            safeThis->fullModMatrix->addEntry(srcIdx, destIdx, amount, nextIdSrc);
+            if (safeThis != nullptr) safeThis->createRouting(srcIdx, destIdx, amount);
         });
+    };
+    fullModMatrix->onNewRouteRequested = [this](int srcIdx, int destIdx) {
+        createRouting(srcIdx, destIdx, modAssignmentLogic.getPendingAmount());
+    };
+    fullModMatrix->canRouteTo = [this](int srcIdx, int newDestIdx) {
+        return checkRoutingAllowed(srcIdx, newDestIdx, false);
     };
 
     // Right-click remove: look up the stored idSource, send SysEx to zero the slot,
@@ -347,19 +349,49 @@ EditorTabComponent::EditorTabComponent(MidiEngine& e, ModAssignmentLogic& modLog
     voiceArch->setOnNewSourceSelected([this](int srcIdx, int destIdx) {
         juce::Component::SafePointer<EditorTabComponent> safeThis(this);
         juce::MessageManager::callAsync([safeThis, srcIdx, destIdx] {
-            if (safeThis == nullptr) return;
-            int nextIdSrc = safeThis->voiceArch->getNextIdSourceForDest(destIdx);
-            int initAmt   = safeThis->modAssignmentLogic.getPendingAmount();
-            safeThis->midiEngine.addModulation(srcIdx, destIdx, initAmt, nextIdSrc);
-            safeThis->voiceArch->addModulationEntry(srcIdx, destIdx, initAmt, nextIdSrc);
-            safeThis->fullModMatrix->addEntry(srcIdx, destIdx, initAmt, nextIdSrc);
-            // Light the destination LED immediately without waiting for patch dump.
-            int paramID = ModAssignmentLogic::getParamIDForDestination(destIdx);
-            if (paramID >= 0)
-                safeThis->modAssignmentLogic.addOptimisticRoute(paramID);
-            if (auto* top = safeThis->getTopLevelComponent()) top->repaint();
+            if (safeThis != nullptr)
+                safeThis->createRouting(srcIdx, destIdx, safeThis->modAssignmentLogic.getPendingAmount());
         });
     });
+}
+
+bool EditorTabComponent::checkRoutingAllowed(int srcIdx, int destIdx, bool isNew)
+{
+    // The hardware silently ignores an add past these limits, but the follow-up
+    // sign/amount commands would still land -- on somebody else's routing.
+    juce::String problem;
+    if (fullModMatrix->hasEntry(srcIdx, destIdx))
+        problem = ModSources[srcIdx] + " is already routed to " + ModDestinations[destIdx] + ".";
+    else if (isNew && fullModMatrix->getNumActive() >= 20)
+        problem = "All 20 modulation slots are in use. Remove one first.";
+    else if (fullModMatrix->getNumActiveForDest(destIdx) >= ModSummaryPanel::kSlotCount)
+        problem = ModDestinations[destIdx] + " already has six sources, the most the synth allows.";
+
+    if (problem.isEmpty()) return true;
+    juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon,
+                                           "Can't add modulation", problem);
+    return false;
+}
+
+void EditorTabComponent::createRouting(int srcIdx, int destIdx, int amount)
+{
+    const int paramID = ModAssignmentLogic::getParamIDForDestination(destIdx);
+    if (!checkRoutingAllowed(srcIdx, destIdx, true))
+    {
+        // Click-to-assign lights the LED before we get here; undo that if nothing is routed.
+        if (paramID >= 0 && fullModMatrix->getNumActiveForDest(destIdx) == 0)
+            modAssignmentLogic.removeRoute(paramID);
+        return;
+    }
+    // Compute the next available idSource from current panel state BEFORE adding.
+    const int nextIdSrc = voiceArch->getNextIdSourceForDest(destIdx);
+    midiEngine.addModulation(srcIdx, destIdx, amount, nextIdSrc);
+    voiceArch->addModulationEntry(srcIdx, destIdx, amount, nextIdSrc);
+    fullModMatrix->addEntry(srcIdx, destIdx, amount, nextIdSrc);
+    voiceArch->setModulationFocus(destIdx);
+    // Light the destination LED immediately without waiting for a patch dump.
+    if (paramID >= 0) modAssignmentLogic.addOptimisticRoute(paramID);
+    if (auto* top = getTopLevelComponent()) top->repaint();
 }
 
 EditorTabComponent::~EditorTabComponent()
@@ -386,6 +418,7 @@ void EditorTabComponent::loadPatchFromHardware(int progNum)
 {
     progNum = juce::jlimit(0, 99, progNum);
     setCurrentProgramNumber(progNum);
+    midiEngine.sendAllNotesOff();   // a held note would otherwise hang across the change
     // Mirror the Get-Patch flow: select the program, then request its dump 100ms later.
     midiEngine.sendProgramChange(progNum);
     juce::Component::SafePointer<EditorTabComponent> safeThis(this);
@@ -425,7 +458,11 @@ void EditorTabComponent::initPatchWithConfirm()
                    "Load the init patch? This replaces the current patch in the "
                    "editor and sends it to the synth.",
                    "Load",
-                   [this] { if (midiEngine.loadInitPatch()) midiEngine.sendPatchToSynth(); });
+                   [this] {
+                       if (!midiEngine.loadInitPatch()) return;
+                       midiEngine.sendAllNotesOff();
+                       midiEngine.sendPatchToSynth();
+                   });
 }
 
 void EditorTabComponent::tuneAllWithConfirm()

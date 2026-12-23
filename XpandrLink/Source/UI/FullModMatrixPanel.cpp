@@ -123,8 +123,96 @@ void FullModMatrixPanel::removeEntry(int srcIdx, int destIdx)
     }
 }
 
+int FullModMatrixPanel::getNumActive() const
+{
+    int n = 0;
+    for (const auto& s : slots) if (s.active) ++n;
+    return n;
+}
+
+int FullModMatrixPanel::getNumActiveForDest(int destIdx) const
+{
+    int n = 0;
+    for (const auto& s : slots) if (s.active && s.destIdx == destIdx) ++n;
+    return n;
+}
+
+bool FullModMatrixPanel::findActive(int srcIdx, int destIdx) const
+{
+    for (const auto& s : slots)
+        if (s.active && s.srcIdx == srcIdx && s.destIdx == destIdx) return true;
+    return false;
+}
+
+int FullModMatrixPanel::firstEmptySlot() const
+{
+    for (int i = 0; i < (int)slots.size(); ++i)
+        if (!slots[(size_t)i].active) return i;
+    return -1;
+}
+
+void FullModMatrixPanel::setDraftSource(int srcIdx)       { draftSrc = srcIdx;  repaint(); commitDraftIfComplete(); }
+void FullModMatrixPanel::setDraftDestination(int destIdx) { draftDst = destIdx; repaint(); commitDraftIfComplete(); }
+void FullModMatrixPanel::clearDraft()                     { draftSrc = draftDst = -1; repaint(); }
+
+void FullModMatrixPanel::commitDraftIfComplete()
+{
+    if (draftSrc < 0 || draftDst < 0) return;
+    const int src = draftSrc, dst = draftDst;
+    clearDraft();
+    if (onNewRouteRequested) onNewRouteRequested(src, dst);
+}
+
+juce::Rectangle<int> FullModMatrixPanel::cellBoundsForSlot(int slotIdx, bool destination) const
+{
+    auto grid = getLocalBounds().reduced(10, 0).withTrimmedTop(24);
+    const float colW = (float)grid.getWidth() / 5.0f;
+    const float y    = (float)grid.getY() + 16.0f + (float)(slotIdx % 4) * 30.0f;
+    auto [rx, sw, aw, dw, cw] = cellLayout(colW, (float)grid.getX() + (float)(slotIdx / 4) * colW);
+    juce::ignoreUnused(cw);
+    return destination
+        ? juce::Rectangle<float>(rx + sw + aw + 2, y + 4, dw - 6, 22.0f).toNearestInt()
+        : juce::Rectangle<float>(rx, y + 4, sw - 4, 22.0f).toNearestInt();
+}
+
+void FullModMatrixPanel::openDraftSourcePicker()
+{
+    const int row = firstEmptySlot();
+    if (row < 0) return;
+    juce::Component::SafePointer<FullModMatrixPanel> safe(this);
+    VfdPopupList::show(ModSources, juce::jmax(0, draftSrc),
+        localAreaToGlobal(cellBoundsForSlot(row, false)),
+        [safe](int src) {
+            // Deferred so this popup has finished closing before the next one opens.
+            juce::MessageManager::callAsync([safe, src] {
+                if (safe == nullptr) return;
+                const bool needsDest = safe->draftDst < 0;
+                safe->setDraftSource(src);
+                if (needsDest) safe->openDraftDestinationPicker();
+            });
+        });
+}
+
+void FullModMatrixPanel::openDraftDestinationPicker()
+{
+    const int row = firstEmptySlot();
+    if (row < 0) return;
+    juce::Component::SafePointer<FullModMatrixPanel> safe(this);
+    VfdPopupList::show(ModDestinations, juce::jmax(0, draftDst),
+        localAreaToGlobal(cellBoundsForSlot(row, true)),
+        [safe](int dst) {
+            juce::MessageManager::callAsync([safe, dst] {
+                if (safe == nullptr) return;
+                const bool needsSource = safe->draftSrc < 0;
+                safe->setDraftDestination(dst);
+                if (needsSource) safe->openDraftSourcePicker();
+            });
+        });
+}
+
 void FullModMatrixPanel::updateFromPatch(const std::vector<int>& patchData)
 {
+    draftSrc = draftDst = -1;   // a different patch arrived; drop any half-built routing
     slots.clear();
     slots.resize(20);
     for (int i = 0; i < 20; ++i) slots[i].slotIndex = i + 1;
@@ -346,6 +434,29 @@ void FullModMatrixPanel::paint(juce::Graphics& g)
                 g.drawText("x", (int)(rx + sw + aw + dw), (int)ry, (int)cw, (int)rowH,
                            juce::Justification::centred);
             }
+            else if (slotIdx == firstEmptySlot())
+            {
+                // First empty row doubles as the "add a routing" row.
+                const bool drafting = draftSrc >= 0 || draftDst >= 0;
+                if (drafting)
+                {
+                    drawVfdCell(g, theme, rx, ry + 4, sw - 4, rowH - 8,
+                                draftSrc >= 0 ? ModSources[draftSrc] : juce::String("SRC?"), true);
+                    drawVfdCell(g, theme, rx + sw + aw + 2, ry + 4, dw - 6, rowH - 8,
+                                draftDst >= 0 ? ModDestinations[draftDst] : juce::String("DEST?"), true);
+                    g.setColour(theme.textLabel.withAlpha(0.5f));
+                    g.setFont(juce::Font(juce::FontOptions(10.0f)));
+                    g.drawText("x", (int)(rx + sw + aw + dw), (int)ry, (int)cw, (int)rowH,
+                               juce::Justification::centred);
+                }
+                else
+                {
+                    g.setColour(theme.textLabel.withAlpha(0.75f));
+                    g.setFont(juce::Font(juce::FontOptions(11.0f, juce::Font::bold)));
+                    g.drawText("+ ADD MODULATION", (int)rx, (int)ry, (int)(colW - 8), (int)rowH,
+                               juce::Justification::centredLeft);
+                }
+            }
             else
             {
                 g.setColour(theme.textLabel.withAlpha(0.2f));
@@ -393,7 +504,18 @@ void FullModMatrixPanel::mouseDown(const juce::MouseEvent& e)
         return;
     }
 
-    if (!slots[slotIdx].active) return;
+    // Any empty row starts a new routing (it always fills the first empty row).
+    if (!slots[slotIdx].active)
+    {
+        if (e.mods.isRightButtonDown()) return;
+        const bool drafting = draftSrc >= 0 || draftDst >= 0;
+        if (drafting && slotIdx == firstEmptySlot() && lxInCol > clearHitX) { clearDraft(); return; }
+        if (lxInCol >= sw + aw || (draftSrc >= 0 && lxInCol >= sw))
+            openDraftDestinationPicker();
+        else
+            openDraftSourcePicker();
+        return;
+    }
 
     // Right-click → remove
     if (e.mods.isRightButtonDown())
@@ -447,6 +569,7 @@ void FullModMatrixPanel::mouseDown(const juce::MouseEvent& e)
                 if (slotIdx >= (int)slots.size() || !slots[slotIdx].active) return;
                 int oldDstIdx = slots[slotIdx].destIdx;
                 if (newDstIdx == oldDstIdx) return;
+                if (canRouteTo && !canRouteTo(slots[slotIdx].srcIdx, newDstIdx)) return;
                 slots[slotIdx].destIdx  = newDstIdx;
                 slots[slotIdx].dstName = newDstIdx < (int)ModDestinations.size()
                                        ? ModDestinations[newDstIdx] : "Dst:" + juce::String(newDstIdx);

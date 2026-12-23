@@ -7,11 +7,9 @@
 void ModSummaryPanel::setCurrentDestination(int destIdx)
 {
     currentDestIdx = destIdx;
-    // ENV destinations (destIdx 20-44 = ENV1-5, 5 params each): display as "ENV1"-"ENV5"
-    if (destIdx >= 20 && destIdx <= 44) {
-        int envNum = (destIdx - 20) / 5 + 1;
-        currentDestName = "ENV" + juce::String(envNum);
-    } else if (destIdx >= 0 && destIdx < (int)ModDestinations.size()) {
+    // Always name the exact destination. Envelope stages used to be shown as just "ENV1",
+    // which hid the fact that new routings were landing on that envelope's Delay.
+    if (destIdx >= 0 && destIdx < (int)ModDestinations.size()) {
         currentDestName = ModDestinations[destIdx];
     } else {
         currentDestName = "--------";
@@ -203,6 +201,14 @@ void ModSummaryPanel::paint(juce::Graphics& g)
     g.drawText("DEST:", destLbl.toNearestInt(), juce::Justification::centredLeft);
 
     drawVfdBox(g, theme, destRow.reduced(2, 1), currentDestName, currentDestIdx >= 0);
+    {
+        // Drop-down arrow: the DEST box opens a list of every destination.
+        const float ax = destRow.getRight() - 14.0f, ay = destRow.getCentreY() - 2.0f;
+        juce::Path arrow;
+        arrow.addTriangle(ax, ay, ax + 7.0f, ay, ax + 3.5f, ay + 5.0f);
+        g.setColour(theme.textLabel.withAlpha(0.7f));
+        g.fillPath(arrow);
+    }
 
     inner.removeFromTop(4.0f);
 
@@ -283,6 +289,17 @@ void ModSummaryPanel::paint(juce::Graphics& g)
 void ModSummaryPanel::mouseDown(const juce::MouseEvent& e)
 {
     auto lay = computeSlotLayout();
+
+    // Click on the DEST box — pick any of the 47 destinations directly
+    const auto destBox = destBoxBounds();
+    if (destBox.contains(e.getPosition()) && !e.mods.isRightButtonDown())
+    {
+        dragSlotIdx = -1;
+        juce::Component::SafePointer<ModSummaryPanel> safe(this);
+        VfdPopupList::show(ModDestinations, juce::jmax(0, currentDestIdx), localAreaToGlobal(destBox),
+            [safe](int newDest) { if (safe != nullptr) safe->setCurrentDestination(newDest); });
+        return;
+    }
 
     if (e.y >= lay.srcRowTop && e.y < lay.srcRowBot && e.x >= (int)lay.slotAreaX
         && !e.mods.isRightButtonDown())
@@ -428,6 +445,12 @@ ModSummaryPanel::SlotLayout ModSummaryPanel::computeSlotLayout() const
     float srcTop = hdrH + insetTop + destRowH + gapAfterDest + gapBeforeSrc;
     float colW   = ((float)getWidth() - insetLeft * 2.0f - labelColW) / (float)kSlotCount;
     return { (int)srcTop, (int)(srcTop + srcRowH), colW, insetLeft + labelColW };
+}
+
+juce::Rectangle<int> ModSummaryPanel::destBoxBounds() const
+{
+    // Matches the DEST row laid out in paint(): 22px header, 4px inset, 36px label.
+    return { 44, 27, juce::jmax(0, getWidth() - 52), 20 };
 }
 
 int ModSummaryPanel::hitTestSlot(int mx, int my) const

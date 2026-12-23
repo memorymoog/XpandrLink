@@ -95,6 +95,11 @@ public:
         if (modSummary) modSummary->addEntry(srcIdx, destIdx, amount, idSource);
     }
 
+    void setModulationFocus(int destIdx)
+    {
+        if (modSummary) modSummary->setCurrentDestination(destIdx);
+    }
+
     void removeModulationEntry(int srcIdx, int destIdx)
     {
         if (modSummary) modSummary->removeEntry(srcIdx, destIdx);

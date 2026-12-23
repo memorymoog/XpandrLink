@@ -73,7 +73,7 @@ private:
 
     juce::TextButton  btnPrev_, btnNext_;
     juce::TextEditor  searchBox_;
-    juce::TextButton  btnAll_, btnFav_, btnSort_;
+    juce::TextButton  btnAll_, btnFav_, btnSort_, btnClose_;
     juce::ListBox     listBox_;
     juce::TextButton  btnImport_, btnSave_, btnSaveAs_, btnRename_, btnRemove_, btnRemoveDupes_, btnStore_;
     juce::Label       statusLabel_;
@@ -106,9 +106,12 @@ private:
     // Single Import handles both single-patch and bank (.syx) files — the library
     // auto-detects how many patches each file contains.
     void doImport();
-    void importNextWithPrompt(juce::Array<juce::File> files, int index, int importedTotal);
+    void importFiles(const juce::Array<juce::File>& files);
     void doSaveCurrent();
     void doSaveAs();
+    void promptSaveAs(const juce::String& suggested);
+    void confirmReplace(const juce::String& name);
+    void saveCopyAs(const juce::String& newName);
     void doRename();
     void doRemove();
     void doStore();

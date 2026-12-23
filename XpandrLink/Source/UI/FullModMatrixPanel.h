@@ -32,7 +32,24 @@ public:
     std::function<void(int oldSrcIdx, int newSrcIdx, int destIdx, int amount, int idSource)> onSourceChanged;
     std::function<void(int srcIdx, int oldDstIdx, int newDstIdx, int amount, int idSource)> onDestinationChanged;
 
+    // A new routing was completed from an empty row (both source and destination picked).
+    std::function<void(int srcIdx, int destIdx)> onNewRouteRequested;
+    // Asked before an existing routing is moved. Returning false leaves it untouched.
+    std::function<bool(int srcIdx, int newDestIdx)> canRouteTo;
+
     void addEntry(int srcIdx, int destIdx, int amount, int idSource = -1);
+
+    int  getNumActive() const;
+    int  getNumActiveForDest(int destIdx) const;
+    bool hasEntry(int srcIdx, int destIdx) const { return findActive(srcIdx, destIdx); }
+
+    // Half-built routing shown in the first empty row until both ends are chosen. It is
+    // display-only: never encoded by getCurrentModBytes and never sent to the synth.
+    void setDraftSource(int srcIdx);
+    void setDraftDestination(int destIdx);
+    void clearDraft();
+    int  getDraftSource() const      { return draftSrc; }
+    int  getDraftDestination() const { return draftDst; }
 
     // Encode the current live slot state back to the 60-byte mod region (bytes 128–187
     // of a 196-byte decoded patch). Used by save paths so edits made via the matrix
@@ -95,6 +112,14 @@ private:
         int idSource = -1;
     };
     std::vector<ModSlot> slots;
+
+    int draftSrc = -1, draftDst = -1;
+    int  firstEmptySlot() const;
+    bool findActive(int srcIdx, int destIdx) const;
+    void commitDraftIfComplete();
+    juce::Rectangle<int> cellBoundsForSlot(int slotIdx, bool destination) const;
+    void openDraftSourcePicker();
+    void openDraftDestinationPicker();
 
     void drawVfdCell(juce::Graphics& g, const ThemeData& theme,
                      float x, float y, float w, float h,

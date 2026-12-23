@@ -156,7 +156,7 @@ Shows the six active modulation routings for the currently focused destination p
 - Amount VFD readout
 - Mini amount knob (drag or double-click to type)
 
-Click any parameter in the editor to focus its modulation destination in this panel. To assign a new routing, click a source slot's source name to enter routing mode, then click any valid destination parameter (highlighted in the editor).
+Click any parameter in the editor, including the envelope stages, to focus its modulation destination in this panel, or click the DEST box to pick from all 47 destinations. To add a routing, click an empty SRC slot and choose a source.
 
 ### TRACK 1–3
 

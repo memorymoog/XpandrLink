@@ -60,7 +60,17 @@ public:
     // Update a patch's free-text description (write-through to DB).
     void setDescription(int index, const juce::String& description);
 
-    // Write current editor SysEx as a new patch file and DB entry.
+    // Patch names are 8 characters, upper case, on the hardware. All name comparisons use this.
+    static juce::String normaliseName(const juce::String& name);
+    // Cache index of the patch saveCurrentPatch() would overwrite for this name, or -1.
+    int findByName(const juce::String& name) const;
+    // A free name based on `base` ("PUBRAZZ1" -> "PUBRAZ 2"), always within 8 characters.
+    juce::String suggestUniqueName(const juce::String& base) const;
+    static juce::String makeUniqueName(const juce::String& base,
+                                       const std::function<bool(const juce::String&)>& isTaken);
+
+    // Write current editor SysEx as a new patch file and DB entry. An existing patch with
+    // the same name is overwritten in place -- callers must confirm that with the user.
     // Returns new cache index, or -1 on failure.
     int saveCurrentPatch(const std::vector<uint8_t>& sysex399, const juce::String& name);
 

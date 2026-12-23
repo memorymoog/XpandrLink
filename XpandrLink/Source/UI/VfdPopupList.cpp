@@ -15,6 +15,15 @@ VfdPopupList::VfdPopupList(const juce::StringArray& items, int sel,
                                  juce::jmax(0, sel - visCount / 2));
     setBounds(below.getX(), below.getBottom() + 2,
               juce::jmax(below.getWidth() + 40, 160), listH);
+
+    // Near the bottom of the screen, open upwards instead of running off it.
+    if (auto* display = juce::Desktop::getInstance().getDisplays().getDisplayForRect(below))
+    {
+        const auto area = display->userArea;
+        if (getBottom() > area.getBottom() && below.getY() - 2 - listH >= area.getY())
+            setTopLeftPosition(getX(), below.getY() - 2 - listH);
+        setBounds(getBounds().constrainedWithin(area));
+    }
 }
 
 void VfdPopupList::paint(juce::Graphics& g)

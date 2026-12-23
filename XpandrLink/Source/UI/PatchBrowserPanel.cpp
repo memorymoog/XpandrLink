@@ -29,7 +29,10 @@ PatchBrowserPanel::PatchBrowserPanel(PatchLibrary& library, MidiEngine& engine)
 
     // Filter buttons — [All] and [★]
     setupFilterBtn(btnAll_,  "ALL");
-    setupFilterBtn(btnFav_,  juce::String::fromUTF8("\xe2\x98\x85")); // ★
+    setupFilterBtn(btnFav_,  "FAV");
+    setupNavBtn(btnClose_, "X");
+    btnClose_.setTooltip("Close");
+    btnClose_.onClick = [this] { if (onClose) onClose(); };
     btnAll_.setToggleState(true,  juce::dontSendNotification);
     btnFav_.setToggleState(false, juce::dontSendNotification);
     btnAll_.onClick = [this] { setShowFavoritesOnly(false); };
@@ -168,7 +171,9 @@ void PatchBrowserPanel::resized()
 
     // Header row: [◀][▶] [searchBox] [Sort][ALL][★]
     auto header = r.removeFromTop(kHeaderH).reduced(4, 3);
-    btnFav_.setBounds(header.removeFromRight(32));
+    btnClose_.setBounds(header.removeFromRight(28));
+    header.removeFromRight(10);
+    btnFav_.setBounds(header.removeFromRight(46));
     header.removeFromRight(3);
     btnAll_.setBounds(header.removeFromRight(36));
     header.removeFromRight(3);
@@ -323,6 +328,8 @@ void PatchBrowserPanel::mouseDown(const juce::MouseEvent& e)
 {
     if (!isVisible()) return;
     if (getScreenBounds().contains(e.getScreenPosition())) return;
+    // A click in one of our own dialogs (Save As, Import...) is not a click outside.
+    if (isCurrentlyBlockedByAnotherModalComponent()) return;
     // Ignore click-outside events that arrive within 200ms of the panel
     // opening — the same mouseDown that opened the panel is re-delivered
     // to the global listener, which would immediately close it.
@@ -438,6 +445,9 @@ void PatchBrowserPanel::loadPatch(int libIdx)
     bool ok = midiEngine_.loadPatchFromFile(entry.file);
     if (ok)
     {
+        // Release held notes first: swapping the patch under a gated voice can hang it.
+        // Release tails still ring out -- this only drops the gates.
+        midiEngine_.sendAllNotesOff();
         midiEngine_.sendPatchToSynth();
         // Update selectedRow_ to match the loaded patch so stepBy() knows position
         for (int r = 0; r < (int)filteredIndices_.size(); ++r)

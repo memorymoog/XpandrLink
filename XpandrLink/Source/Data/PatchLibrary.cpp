@@ -364,11 +364,44 @@ int PatchLibrary::importFile(const juce::File& sourceFile, const juce::String& d
 // ---------------------------------------------------------------------------
 // saveCurrentPatch — write editor SysEx to library
 // ---------------------------------------------------------------------------
+juce::String PatchLibrary::normaliseName(const juce::String& name)
+{
+    return name.trim().toUpperCase().substring(0, 8).trim();
+}
+
+int PatchLibrary::findByName(const juce::String& name) const
+{
+    const auto wanted = normaliseName(name);
+    for (int i = 0; i < (int)cache_.size(); ++i)
+        if (cache_[(size_t)i].name == wanted && cache_[(size_t)i].file.existsAsFile()) return i;
+    return -1;
+}
+
+juce::String PatchLibrary::suggestUniqueName(const juce::String& base) const
+{
+    return makeUniqueName(base, [this](const juce::String& n) { return findByName(n) >= 0; });
+}
+
+juce::String PatchLibrary::makeUniqueName(const juce::String& base,
+                                          const std::function<bool(const juce::String&)>& isTaken)
+{
+    auto stem = normaliseName(base);
+    if (stem.isEmpty()) stem = "UNTITLED";
+    if (!isTaken(stem)) return stem;
+    for (int n = 2; n < 1000; ++n)
+    {
+        const juce::String suffix = " " + juce::String(n);
+        const auto candidate = stem.substring(0, 8 - suffix.length()).trimEnd() + suffix;
+        if (!isTaken(candidate)) return candidate;
+    }
+    return stem;
+}
+
 int PatchLibrary::saveCurrentPatch(const std::vector<uint8_t>& sysex399, const juce::String& name)
 {
     if (sysex399.size() != 399) return -1;
 
-    juce::String useName = name.trim().toUpperCase();
+    juce::String useName = normaliseName(name);
     if (useName.isEmpty()) useName = "UNTITLED";
     juce::String stem = useName.replace(" ", "_");
 

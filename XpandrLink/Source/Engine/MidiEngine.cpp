@@ -1133,8 +1133,11 @@ void MidiEngine::sendPatchBytesToSlot(const std::vector<uint8_t>& sysex399, int 
 
 void MidiEngine::sendAllNotesOff()
 {
+    // Every channel: on firmware 1.4+ an All Notes Off only releases notes that arrived on
+    // that same channel, so channel 1 alone missed voices played on their own channels.
     if (midiOutputBackend_->isOpen())
-        midiOutputBackend_->send(juce::MidiMessage::allNotesOff(1));
+        for (int ch = 1; ch <= 16; ++ch)
+            midiOutputBackend_->send(juce::MidiMessage::allNotesOff(ch));
 }
 
 void MidiEngine::storePatchToSlot(int slot)

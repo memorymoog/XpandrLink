@@ -79,6 +79,10 @@ private:
     void openTimbreSpace();   // snapshot baseline + rebuild the space from the library view
     void rebuildTimbreSpacePatches();   // rebuild patch set only (Refresh) — leaves Undo baseline alone
     void loadPatchFromHardware(int progNum);  // TASK-05: inline-edit patch number → load from hardware
+    // The one path for adding a modulation routing from any part of the UI.
+    void createRouting(int srcIdx, int destIdx, int amount);
+    // False (with a message) if the synth can't take this routing.
+    bool checkRoutingAllowed(int srcIdx, int destIdx, bool isNew);
     void confirmThenRun(const juce::String& title, const juce::String& message,
                         const juce::String& okText, std::function<void()> onConfirm);
     void initPatchWithConfirm();
