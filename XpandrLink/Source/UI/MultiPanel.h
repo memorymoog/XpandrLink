@@ -34,6 +34,10 @@ public:
         add(delete_, "Move the selected multi to the recycle bin", [this] { deleteSelected(); });
         add(read_,   "Read everything from the synth into this DAW project", [this] { captureTo({}); });
         add(send_,   "Send the multi stored in this DAW project to the synth", [this] { sendProject(); });
+
+        for (int s = 0; s < MultiSnapshot::kNumEditable; ++s)
+            for (int v = 0; v < MultiSnapshot::kNumVoices; ++v)
+                setUpCell(cells_[(size_t)s][(size_t)v], (MultiSnapshot::Setting)s, v);
         refresh();
     }
 
@@ -48,7 +52,23 @@ public:
         names_ = library_.names();
         list_.updateContent();
         select(keep);
+        updateView();
+    }
+
+    // The multi on show, its editable cells and the buttons, from current state.
+    void updateView()
+    {
         updateButtons();
+        const bool edit = isEditable();
+        const auto multi = engine_.getCurrentMulti();
+        for (int s = 0; s < MultiSnapshot::kNumEditable; ++s)
+            for (int v = 0; v < MultiSnapshot::kNumVoices; ++v)
+            {
+                auto& c = cells_[(size_t)s][(size_t)v];
+                c.setVisible(edit);
+                if (edit && !c.isMouseButtonDown())
+                    c.setValue(multi.get((MultiSnapshot::Setting)s, v), juce::dontSendNotification);
+            }
         repaint();
     }
 
@@ -59,8 +79,7 @@ public:
         onReadDone_ = nullptr;
         if (error.isNotEmpty()) alert("Multi", error);
         else if (finished)      finished();
-        updateButtons();
-        repaint();
+        updateView();
     }
 
     void paint(juce::Graphics& g) override
@@ -79,16 +98,16 @@ public:
         g.drawText("STORED IN THIS PROJECT", projectArea_.withHeight(18), juce::Justification::centredLeft);
         g.setFont(juce::Font(juce::FontOptions(12.0f, juce::Font::bold)));
 
-        const bool fromFile = shown_.isValid();
-        const auto multi    = fromFile ? shown_ : engine_.getCurrentMulti();
+        const bool current = showsCurrent();
+        const auto multi   = current ? engine_.getCurrentMulti() : shown_;
 
         auto t = tableArea_;
         auto title = t.removeFromTop(18);
         g.setColour(theme.textHeader);
-        g.drawText(fromFile ? selectedName() : projectLabel(), title, juce::Justification::centredLeft);
+        g.drawText(titleText(current, multi), title, juce::Justification::centredLeft);
         if (!multi.isValid()) return;
 
-        const int w[] = { 50, 130, 60, 60, 60, 90 };
+        const auto& w = kColumns;
         const char* cols[] = { "VOICE", "PATCH", "INPUT", "VOL", "PAN", "TRANSPOSE" };
         auto row = t.removeFromTop(16);
         g.setColour(theme.textLabel.withAlpha(0.7f));
@@ -102,10 +121,9 @@ public:
             if (v % 2 == 0) { g.setColour(theme.vfdBackground.withAlpha(0.6f)); g.fillRect(row); }
             const int tr = multi.transpose(v);
             const juce::String cells[] = { juce::String(v + 1), multi.voiceName(v), multi.source(v),
-                                           juce::String(multi.volume(v)), multi.pan(v),
-                                           (tr > 0 ? "+" : "") + juce::String(tr) };
+                                           juce::String(multi.volume(v)), multi.pan(v), signedText(tr) };
             g.setColour(theme.textValue);
-            for (int c = 0; c < 6; ++c)
+            for (int c = 0; c < (isEditable() ? 3 : 6); ++c)
                 g.drawText(cells[c], row.removeFromLeft(w[c]).withTrimmedLeft(c == 0 ? 4 : 0),
                            juce::Justification::centredLeft);
         }
@@ -125,9 +143,17 @@ public:
             col.removeFromTop(4);
         }
         a.removeFromLeft(24);
-        tableArea_ = a.removeFromLeft(450);
+        tableArea_ = a.removeFromLeft(480);
         a.removeFromLeft(20);
         projectArea_ = a;
+        const MultiSnapshot::Setting order[] = { MultiSnapshot::Volume, MultiSnapshot::Pan, MultiSnapshot::Transpose };
+        int x = tableArea_.getX() + kColumns[0] + kColumns[1] + kColumns[2];
+        for (int c = 0; c < 3; ++c)
+        {
+            for (int v = 0; v < MultiSnapshot::kNumVoices; ++v)
+                cells_[(size_t)order[c]][(size_t)v].setBounds(x, tableArea_.getY() + 34 + 18 * v, kColumns[3 + c] - 8, 17);
+            x += kColumns[3 + c];
+        }
         auto p = a.removeFromLeft(140);
         p.removeFromTop(18);
         read_.setBounds(p.removeFromTop(28));
@@ -151,8 +177,7 @@ private:
         shown_ = {};
         if (const auto n = selectedName(); n.isNotEmpty() && !library_.load(n, shown_))
             alert("Multi", "\"" + n + "\" is damaged or not a multi file.");
-        updateButtons();
-        repaint();
+        updateView();
     }
     void backgroundClicked(const juce::MouseEvent&) override { list_.deselectAllRows(); }
     void listBoxItemDoubleClicked(int, const juce::MouseEvent&) override { loadSelected(); }
@@ -165,11 +190,55 @@ private:
         if (i >= 0) { list_.selectRow(i); selectedRowsChanged(i); }
         else        { list_.deselectAllRows(); shown_ = {}; }
     }
-    juce::String projectLabel() const
+    // The table shows the current multi (what the synth plays, or what the project stores),
+    // unless a different one is picked in the list to look at.
+    bool showsCurrent() const
     {
-        if (!engine_.getCurrentMulti().isValid()) return "Nothing read from the synth yet";
-        return "In this project: " + (state_.currentMultiName.isEmpty() ? juce::String("(unnamed)")
-                                                                        : state_.currentMultiName);
+        return !shown_.isValid() || (engine_.isMultiLive() && selectedName() == state_.currentMultiName);
+    }
+    bool isEditable() const { return engine_.isMultiLive() && showsCurrent(); }
+
+    juce::String titleText(bool current, const MultiSnapshot& multi) const
+    {
+        if (!current) return selectedName() + "   -   LOAD to play and edit";
+        if (!multi.isValid()) return "Nothing read from the synth yet";
+        const auto name = state_.currentMultiName.isEmpty() ? juce::String("Unnamed") : state_.currentMultiName;
+        if (!engine_.isMultiLive()) return name + "   -   SEND TO SYNTH to play and edit";
+        const bool edited = shown_.isValid() && shown_.settings != multi.settings;
+        return name + "   -   on the synth" + (edited ? ", not saved" : "");
+    }
+    static juce::String signedText(int n) { return (n > 0 ? "+" : "") + juce::String(n); }
+
+    // Drag to change, double-click to type.
+    void setUpCell(juce::Slider& c, MultiSnapshot::Setting s, int voice)
+    {
+        const auto& theme = ThemeData::getHardwareTheme();
+        c.setSliderStyle(juce::Slider::LinearBar);
+        c.setSliderSnapsToMousePosition(false);
+        c.setScrollWheelEnabled(false);
+        c.setColour(juce::Slider::trackColourId, theme.headerBand.withAlpha(0.55f));
+        c.setColour(juce::Slider::backgroundColourId, theme.vfdBackground);
+        c.setColour(juce::Slider::textBoxTextColourId, theme.textValue);
+        c.setColour(juce::Slider::textBoxOutlineColourId, theme.vfdBorder);
+        if (s == MultiSnapshot::Transpose)
+        {
+            c.setRange(-24, 24, 1);
+            c.textFromValueFunction = [](double d) { return signedText((int)d); };
+        }
+        else if (s == MultiSnapshot::Pan)
+        {
+            c.setRange(0, 6, 1);
+            c.textFromValueFunction = [](double d) { return MultiSnapshot::panName((int)d); };
+            c.valueFromTextFunction = [&c](const juce::String& typed) {
+                for (int p = 0; p < 7; ++p)
+                    if (typed.trim().equalsIgnoreCase(MultiSnapshot::panName(p))) return (double)p;
+                return c.getValue();
+            };
+        }
+        else c.setRange(0, 63, 1);
+        c.updateText();
+        c.onValueChange = [this, &c, s, voice] { engine_.setMultiSetting(s, voice, (int)c.getValue()); repaint(); };
+        addChildComponent(c);
     }
     juce::String suggestName() const
     {
@@ -206,7 +275,7 @@ private:
     {
         if (!shown_.isValid()) return;
         const auto n = selectedName();
-        onReadDone_ = [this, n] { state_.currentMultiName = n; };
+        onReadDone_ = [this, n] { state_.currentMultiName = n; select(n); };
         start(engine_.loadMulti(shown_));
     }
     void sendProject() { onReadDone_ = nullptr; start(engine_.loadMulti(engine_.getCurrentMulti())); }
@@ -285,6 +354,8 @@ private:
     juce::StringArray names_;
     MultiSnapshot shown_;
     std::function<void()> onReadDone_;
+    static constexpr int kColumns[] = { 50, 130, 60, 76, 76, 84 };
+    std::array<std::array<juce::Slider, MultiSnapshot::kNumVoices>, MultiSnapshot::kNumEditable> cells_;
     juce::Rectangle<int> tableArea_, projectArea_;
     HardwareButtonLookAndFeel laf_;
     juce::ListBox list_;

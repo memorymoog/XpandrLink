@@ -79,6 +79,8 @@ public:
         virtual void onVoiceStateChanged(bool /*readFailed*/) {}
         // A whole-multi read or load moved on, finished, or (non-empty error) failed.
         // Always on the message thread.
+        // Volume, pan or transpose moved on the front panel. May arrive on the MIDI thread.
+        virtual void onMultiSettingsChanged() {}
         virtual void onMultiStateChanged(bool /*finished*/, const juce::String& /*error*/) {}
 
     private:
@@ -225,6 +227,11 @@ public:
     enum class MultiOp { idle, reading, loading };
     juce::String readMulti();                        // live settings + six live edit buffers
     juce::String loadMulti(const MultiSnapshot& s);  // replaces all six voices
+    // True once getCurrentMulti() is known to be what the synth is playing.
+    bool isMultiLive() const { return multiLive_; }
+    // Edit one voice's volume, pan or transpose on the synth. These pages belong to the multi,
+    // so a selected voice is left for a moment and reselected when the edits stop.
+    void setMultiSetting(MultiSnapshot::Setting s, int voice, int value);
     MultiOp getMultiOp() const   { return multiOp_; }
     int     getMultiStep() const { return multiStep_; }      // 0 = settings, 1-6 = voice
     // The multi last read or loaded. Saved with the DAW project.
@@ -372,6 +379,9 @@ private:
     void enqueueExclusiveVoice(int voice);
     void enqueueMultiSelected();
     void beginMultiReadStep(int step);
+    void updateMultiEdit(juce::uint32 now);
+    void sendPendingMultiEdits();
+    void leaveMultiEdit(bool returnToVoice = true);
     void updateMultiState(juce::uint32 now);
     void finishMultiOp(const juce::String& error);
     void notifyMultiState(bool finished, const juce::String& error);
@@ -488,6 +498,14 @@ private:
     // the awaited dump into multiRx_ (under listenerLock).
     std::atomic<MultiOp> multiOp_   { MultiOp::idle };
     std::atomic<int>     multiStep_ { 0 };
+    std::atomic<bool>    multiLive_ { false };
+    // Our own detour to a multi page: as queued so far (message thread), and as heard by the
+    // synth, whose button reports are ignored meanwhile.
+    bool                 multiEditQueued_ = false;
+    std::atomic<bool>    multiEditing_ { false };
+    std::array<std::array<bool, MultiSnapshot::kNumVoices>, MultiSnapshot::kNumEditable> multiPending_ {};
+    juce::uint32         multiEditTime_ = 0;
+    int                  pageBeforeMultiEdit_ = -1, modeBeforeMultiEdit_ = 0;
     std::vector<uint8_t> multiRx_;
     MultiSnapshot        multiWork_, currentMulti_;
     juce::uint32         multiStepStart_ = 0;

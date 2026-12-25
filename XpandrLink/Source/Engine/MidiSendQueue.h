@@ -36,6 +36,8 @@ public:
     // parameter edit send its page-select even if it matches the last one we queued.
     void forgetPage() { lastQueuedPage_ = -1; lastQueuedMode_ = -1; }
 
+    bool isEmpty() const { return queue_.empty(); }
+
     // Clear the queue and the queued-page dedup state. Does NOT touch nextSendTime_ --
     // matches the historical setMidiOutput/destructor behavior exactly.
     void reset();

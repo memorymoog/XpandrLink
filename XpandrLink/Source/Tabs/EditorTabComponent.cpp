@@ -1231,6 +1231,14 @@ void EditorTabComponent::updateBusyOverlay()
     if (busy) { busyOverlay_.toFront(false); busyOverlay_.repaint(); }
 }
 
+void EditorTabComponent::onMultiSettingsChanged()
+{
+    juce::Component::SafePointer<EditorTabComponent> safeThis(this);
+    juce::MessageManager::callAsync([safeThis] {
+        if (safeThis != nullptr) safeThis->multiPanel_->updateView();
+    });
+}
+
 void EditorTabComponent::onMultiStateChanged(bool finished, const juce::String& error)
 {
     juce::Component::SafePointer<EditorTabComponent> safeThis(this);

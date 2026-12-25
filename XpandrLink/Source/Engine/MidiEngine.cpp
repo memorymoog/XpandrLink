@@ -194,6 +194,9 @@ void MidiEngine::setMidiOutput(const juce::String& deviceName) {
         && externalDeviceManager->getDefaultMidiOutputIdentifier() != openedIdentifier)
         externalDeviceManager->setDefaultMidiOutputDevice(openedIdentifier);
     sendScheduler_.reset();  // clears the queue + queued-page dedup state (leaves nextSendTime_)
+    multiLive_     = false;
+    multiEditing_  = multiEditQueued_ = false;
+    multiPending_  = {};
     lastSentPage   = -1;     // unrelated cross-thread atomics — stay on MidiEngine
     lastSentMode   = -1;
     juce::String name = midiOutputBackend_->isOpen() ? midiOutputBackend_->getName() : juce::String();
@@ -325,6 +328,7 @@ void MidiEngine::timerCallback()
 
     updateVoiceState(now);
     updateMultiState(now);
+    updateMultiEdit(now);
 
     // Drain the send queue; the byte-inspection side-effects (lastSentPage/Mode,
     // lastModSentTime_) run via sendScheduler_.onSendSysex, wired in the constructor.
@@ -373,6 +377,7 @@ void MidiEngine::sendParameterToSynth(int page, int paramID, int absoluteValue, 
     // Block feedback: if a hardware knob/button update is being applied to the UI,
     // the slider onValueChange must not echo the value back to the synth.
     if (hardwareUpdateMode) return;
+    leaveMultiEdit();
 
     // Notify listeners that a UI-initiated parameter change is about to be sent.
     {
@@ -517,6 +522,8 @@ bool MidiEngine::decodeModulationEditMessage(const uint8_t* data, int len,
 }
 
 void MidiEngine::addModulation(int sourceIndex, int destIndex, int amount, int idSourceForAmtAndSign) {
+    leaveMultiEdit();
+
 
     if (sourceIndex < 0 || sourceIndex > 26 || destIndex < 0 || destIndex >= kModDestCount) {
         juce::String err = "MOD ASSIGN: invalid src=" + juce::String(sourceIndex)
@@ -574,6 +581,8 @@ void MidiEngine::addModulation(int sourceIndex, int destIndex, int amount, int i
 }
 
 void MidiEngine::removeModulation(int sourceIndex, int destIndex, int idSource) {
+    leaveMultiEdit();
+
     if (sourceIndex < 0 || sourceIndex > 26 || destIndex < 0 || destIndex >= kModDestCount) return;
 
     auto dest  = kModDestTable[destIndex];
@@ -619,6 +628,8 @@ juce::String MidiEngine::chooseAutoOutput(const juce::String& detectedInputName,
 
 void MidiEngine::sendModAmountNow(int destIndex, int idSource, int newAmount)
 {
+    leaveMultiEdit();
+
     int absAmt = std::abs(newAmount);
     auto dest  = kModDestTable[destIndex];
     auto id    = (uint8_t)(sysexID);
@@ -681,6 +692,8 @@ std::vector<uint8_t> MidiEngine::buildChangeSourceMessage(uint8_t sysexId, uint8
 }
 
 void MidiEngine::changeModulationSource(int destIndex, int idSource, int newSourceIndex) {
+    leaveMultiEdit();
+
     if (destIndex < 0 || destIndex >= kModDestCount
         || newSourceIndex < 0 || newSourceIndex > 26) return;
 
@@ -871,6 +884,17 @@ void MidiEngine::handleParameterChange(const uint8_t* data, int /*len*/, juce::S
                                       effectivePage, paramCol, value,
                                       isDelta ? " delta" : "");
 
+    for (auto s : { MultiSnapshot::Transpose, MultiSnapshot::Volume, MultiSnapshot::Pan })
+        if (effectivePage == MultiSnapshot::pageOf(s))
+        {
+            const int voice = paramCol - 0x08;
+            if (!multiLive_ || voice < 0 || voice >= MultiSnapshot::kNumVoices) return;
+            const juce::ScopedLock sl(listenerLock);
+            currentMulti_.set(s, voice, isDelta ? currentMulti_.get(s, voice) + value : value);
+            for (auto* l : listeners) l->onMultiSettingsChanged();
+            return;
+        }
+
     const juce::ScopedLock sl(listenerLock);
     // Mirror the effectivePage fallback: use lastSentMode when hardware hasn't sent a
     // page-select yet (currentRxSubPage == -1).
@@ -957,6 +981,7 @@ void MidiEngine::handleModRouting(const uint8_t* data, int len, juce::String& lo
 // UP:   F0 10 [id] 0E 04 F7  DOWN: F0 10 [id] 0E 08 F7
 void MidiEngine::handleProgramNav(const uint8_t* data, juce::String& logMsg)
 {
+    if (activeVoice_ < 0) multiLive_ = false;   // another multi was chosen on the panel
     int delta = 0;
     if      (data[3] == 0x04) { delta = +1; logMsg += " ProgramChangeUP"; }
     else if (data[3] == 0x08) { delta = -1; logMsg += " ProgramChangeDOWN"; }
@@ -1098,6 +1123,8 @@ void MidiEngine::requestPatchDump(int programNumber)
 
 void MidiEngine::sendPatchToSynth()
 {
+    leaveMultiEdit();
+
     // Copy the cache under the lock, then work outside the lock.
     std::vector<uint8_t> cache;
     {
@@ -1137,6 +1164,8 @@ void MidiEngine::sendPatchToSynth()
 
 void MidiEngine::sendPatchBytesToSlot(const std::vector<uint8_t>& sysex399, int targetSlot)
 {
+    leaveMultiEdit();
+
     if (sysex399.size() != 399) return;
     std::vector<uint8_t> data = sysex399;
     data[2] = (uint8_t)sysexID;
@@ -1169,6 +1198,7 @@ bool MidiEngine::selectVoice(int voice)
     if (voice < 0 || voice >= Oberheim::kNumVoices) return false;
     if (!midiOutputBackend_->isOpen() || readingVoice_ >= 0 || multiOp_ != MultiOp::idle) return false;
 
+    leaveMultiEdit(false);
     panelVoice_     = -1;
     followPanel_    = true;
     activeVoice_    = -1;      // nothing is safely selected until the dump arrives
@@ -1222,6 +1252,7 @@ juce::String MidiEngine::readMulti()
     if (synthTypeIsMatrix12)           return "Multis are only supported on the Xpander for now.";
     if (readingVoice_ >= 0 || multiOp_ != MultiOp::idle) return "The synth is busy. Try again in a moment.";
 
+    leaveMultiEdit(false);
     voiceBeforeMulti_ = activeVoice_;
     activeVoice_ = -1;
     panelVoice_  = -1;
@@ -1302,6 +1333,7 @@ void MidiEngine::updateMultiState(juce::uint32 now)
 
     if (!multiWork_.isValid()) { finishMultiOp("The synth sent an incomplete multi."); return; }
     setCurrentMulti(multiWork_);
+    multiLive_ = true;
 
     // Leave the synth as it was: the same voice selected, or the multi itself.
     const int before = voiceBeforeMulti_;
@@ -1322,6 +1354,8 @@ juce::String MidiEngine::loadMulti(const MultiSnapshot& s)
     if (synthTypeIsMatrix12)           return "Multis are only supported on the Xpander for now.";
     if (readingVoice_ >= 0 || multiOp_ != MultiOp::idle) return "The synth is busy. Try again in a moment.";
 
+    leaveMultiEdit(false);
+    multiLive_   = false;
     activeVoice_ = -1;
     panelVoice_  = -1;
     followPanel_ = true;
@@ -1356,11 +1390,73 @@ juce::String MidiEngine::loadMulti(const MultiSnapshot& s)
     }
     enqueueAction([this, s] {
         setCurrentMulti(s);
+        multiLive_ = true;
         finishMultiOp({});
         selectVoice(0);      // show the first voice, read back from the synth
     });
     notifyMultiState(false, {});
     return {};
+}
+
+void MidiEngine::setMultiSetting(MultiSnapshot::Setting s, int voice, int value)
+{
+    if (!multiLive_ || multiOp_ != MultiOp::idle || readingVoice_ >= 0
+        || voice < 0 || voice >= MultiSnapshot::kNumVoices) return;
+    {
+        const juce::ScopedLock sl(listenerLock);
+        currentMulti_.set(s, voice, value);
+    }
+    multiPending_[(size_t)s][(size_t)voice] = true;
+    multiEditTime_ = juce::Time::getMillisecondCounter();
+}
+
+void MidiEngine::sendPendingMultiEdits()
+{
+    const auto multi = getCurrentMulti();
+    for (int s = 0; s < MultiSnapshot::kNumEditable; ++s)
+        for (int v = 0; v < MultiSnapshot::kNumVoices; ++v)
+        {
+            auto& pending = multiPending_[(size_t)s][(size_t)v];
+            if (!pending) continue;
+            pending = false;
+            if (!multiEditQueued_)
+            {
+                multiEditQueued_ = multiEditing_ = true;
+                pageBeforeMultiEdit_ = currentRxPage;
+                modeBeforeMultiEdit_ = juce::jmax(0, currentRxSubPage.load());
+                enqueueMultiSelected();
+            }
+            const auto setting = (MultiSnapshot::Setting)s;
+            enqueuePageSelectIfNeeded(MultiSnapshot::pageOf(setting), 0, Oberheim::kSliderPageSettleMs);
+            const auto value = multi.settings[(size_t)(MultiSnapshot::indexOf(setting) + v)];
+            enqueueMessage({ 0xF0, 0x10, (uint8_t)sysexID, 0x0A, 0x00, (uint8_t)(0x08 + v), 0x00, 0x00, 0x00,
+                             (uint8_t)(value & 0x7F), (uint8_t)(value >> 7), 0xF7 }, Oberheim::kMultiEditGapMs);
+        }
+}
+
+// Message thread, every timer tick. Only the latest value goes out, once the queue has room.
+void MidiEngine::updateMultiEdit(juce::uint32 now)
+{
+    if (!sendScheduler_.isEmpty()) return;
+    sendPendingMultiEdits();
+    if (multiEditQueued_ && sendScheduler_.isEmpty()
+        && (juce::int32)(now - multiEditTime_) > Oberheim::kMultiEditIdleMs)
+        leaveMultiEdit();
+}
+
+// Anything that edits a sound calls this first: it must reach the voice, not the multi.
+void MidiEngine::leaveMultiEdit(bool returnToVoice)
+{
+    sendPendingMultiEdits();
+    if (!multiEditQueued_) return;
+    multiEditQueued_ = false;
+    if (const int voice = activeVoice_; returnToVoice && voice >= 0)
+    {
+        pressButton(0x04 << voice);     // from the multi, this selects that voice alone
+        if (pageBeforeMultiEdit_ >= Matrix12::PAGE_VCO1 && pageBeforeMultiEdit_ < 0x60)
+            enqueuePageSelectIfNeeded(pageBeforeMultiEdit_, modeBeforeMultiEdit_, Oberheim::kSliderPageSettleMs);
+    }
+    enqueueAction([this] { multiEditing_ = multiEditQueued_; });
 }
 
 void MidiEngine::finishMultiOp(const juce::String& error)
@@ -1402,9 +1498,9 @@ void MidiEngine::handleProgrammerMode(const uint8_t* data, juce::String& logMsg)
 {
     const int mask = (data[3] & 0x7F) | ((data[4] & 0x01) << 7);
     logMsg += " ProgrammerMode mask=0x" + juce::String::toHexString(mask);
-    if (readingVoice_ >= 0 || multiOp_ != MultiOp::idle) return;   // our own sequence is running
+    if (readingVoice_ >= 0 || multiOp_ != MultiOp::idle || multiEditing_) return;   // our own sequence is running
 
-    if (mask & 0x01)      followPanel_ = false;
+    if (mask & 0x01)      { followPanel_ = false; multiLive_ = false; }
     else if (mask & 0x02) followPanel_ = true;
 
     const int voices = mask >> 2;
@@ -1423,6 +1519,8 @@ void MidiEngine::handleProgrammerMode(const uint8_t* data, juce::String& logMsg)
 
 void MidiEngine::storePatchToSlot(int slot)
 {
+    leaveMultiEdit();
+
     slot = juce::jlimit(0, 99, slot);
 
     std::vector<uint8_t> cache;

@@ -41,5 +41,7 @@ namespace Oberheim
     constexpr int kVoiceReadTimeoutMs = 4000; // no dump by now means no MIDI return path
     constexpr int kMultiLoadSettleMs  = 300;  // program change -> multi and its patches recalled
     constexpr int kVoiceLoadSettleMs  = 250;  // program change -> patch in the voice's edit buffer
+    constexpr int kMultiEditGapMs     = 30;   // between multi-setting edits while dragging
+    constexpr int kMultiEditIdleMs    = 600;  // then go back to the voice being edited
     constexpr int kPanelVoiceDebounceMs = 400; // front-panel presses can be multi-button chords
 }

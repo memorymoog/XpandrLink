@@ -44,6 +44,7 @@ public:
     void onModulationEditFromHardware(const MidiEngine::ModEdit& edit) override;
     void onPatchSentToSynth(int programNumber) override;
     void onVoiceStateChanged(bool readFailed) override;
+    void onMultiSettingsChanged() override;
     void onMultiStateChanged(bool finished, const juce::String& error) override;
 
     std::vector<uint8_t> buildCurrentPatchSysex() const;

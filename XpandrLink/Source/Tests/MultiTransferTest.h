@@ -40,7 +40,8 @@ public:
         std::map<int, std::array<uint8_t, 58>> multis;
         std::set<int> selected;            // empty = the multi itself is selected
         bool compare = false, mute = false;
-        int  compares = 0;
+        int  compares = 0, page = -1, strayEdits = 0, presses = 0;
+        std::vector<std::pair<int, int>> soundEdits;   // selected voice, page
         std::vector<Bytes> replies;        // delivered by the test, outside the send
 
         void send(const juce::MidiMessage& m) override
@@ -53,8 +54,17 @@ public:
             if (d[2] == 0x0D)
             {
                 const int mask = d[3] | (d[4] << 7);
+                ++presses;
                 if (mask == 0x02) { if (selected.empty()) { compare = !compare; ++compares; } selected.clear(); }
                 else for (int v = 0; v < 6; ++v) if (mask & (4 << v)) selected.insert(v);
+            }
+            else if (d[2] == 0x0B) page = d[3];
+            else if (d[2] == 0x0A)
+            {
+                const int base = page == 0x60 ? 0 : page == 0x67 ? 6 : page == 0x61 ? 12 : -1;
+                if (base < 0)                soundEdits.push_back({ selected.size() == 1 ? *selected.begin() : -1, page });
+                else if (!selected.empty())  ++strayEdits;
+                else                         liveMulti[(size_t)(base + d[4] - 8)] = (uint8_t)(d[8] | (d[9] << 7));
             }
             else if (d[2] == 0x07)
             {
@@ -96,6 +106,11 @@ public:
             for (int i = 0; i < 50; ++i) synth->liveMulti[(size_t)i] = (uint8_t)(i + 1);
             engine = std::make_unique<MidiEngine>(std::move(s));
             engine->setMidiOutput("Fake Xpander");
+        }
+        void runFor(int ms)
+        {
+            const auto t0 = juce::Time::getMillisecondCounter();
+            while (juce::Time::getMillisecondCounter() - t0 < (juce::uint32)ms) { engine->drainSendQueueForTest(); juce::Thread::sleep(2); }
         }
         bool runUntilIdle(int maxMs = 15000)
         {
@@ -182,6 +197,69 @@ public:
             expectEquals(r.engine->getActiveVoice(), 0);
             expectEquals((int)r.synth->multis.size(), 1, "only multi 99 is written");
             for (const auto& s : r.synth->singles) expect(s.first == 0 || s.first == 99);
+        }
+
+        beginTest("live edits reach the multi, sound edits still reach the voice");
+        {
+            Rig r;
+            r.engine->setMultiSetting(MultiSnapshot::Volume, 0, 10);
+            expect(!r.engine->getCurrentMulti().isValid() && r.engine->getCurrentMulti().volume(0) == 0,
+                   "nothing is editable until the multi is known");
+            r.engine->loadMulti(saved); expect(r.runUntilIdle());
+            r.engine->selectVoice(4);   expect(r.runUntilIdle());
+            expect(r.engine->isMultiLive());
+
+            for (int i = 0; i <= 30; ++i) { r.engine->setMultiSetting(MultiSnapshot::Volume, 5, i); r.runFor(10); }
+            r.engine->setMultiSetting(MultiSnapshot::Transpose, 2, -12);
+            r.engine->setMultiSetting(MultiSnapshot::Pan, 0, 6);
+            r.engine->sendParameterToSynth(0x20, 0x08, 5, false);     // straight on to a sound edit
+            r.runFor(1500);
+            auto expected = saved.settings;
+            expected[11] = 30; expected[2] = 0xF4; expected[12] = 6;
+            expect(r.synth->liveMulti == expected);
+            expect(r.engine->getCurrentMulti().settings == expected);
+            expectEquals(r.synth->strayEdits, 0);
+            expectEquals(r.synth->compares, 0);
+            expect(r.synth->soundEdits == std::vector<std::pair<int, int>> { { 4, 0x20 } });
+            expect(r.synth->selected == std::set<int> { 4 });
+
+            r.engine->setMultiSetting(MultiSnapshot::Volume, 1, 7);    // left alone: returns by itself
+            r.runFor(1700);
+            expectEquals((int)r.synth->liveMulti[7], 7);
+
+            r.engine->setMultiSetting(MultiSnapshot::Volume, 1, 8);    // quick back and forth
+            r.synth->presses = 0; r.synth->soundEdits.clear();
+            for (int i = 0; i < 10; ++i) r.engine->sendParameterToSynth(0x20, 0x08, i, false);
+            r.engine->setMultiSetting(MultiSnapshot::Volume, 1, 9);
+            r.engine->sendParameterToSynth(0x20, 0x08, 11, false);
+            r.runFor(3000);
+            expectEquals((int)r.synth->liveMulti[7], 9);
+            expectEquals(r.synth->presses, 6, "two detours of three presses, not one per edit");
+            expectEquals((int)r.synth->soundEdits.size(), 11);
+            for (auto& e : r.synth->soundEdits) expectEquals(e.first, 4);
+            expectEquals(r.synth->strayEdits, 0);
+            expect(r.synth->selected == std::set<int> { 4 });
+            expectEquals(r.synth->page, 0x20, "the page being worked on comes back too");
+            expectEquals(r.engine->getActiveVoice(), 4);
+            expectEquals(r.synth->compares, 0);
+        }
+
+        beginTest("front-panel volume, pan and transpose changes are followed");
+        {
+            Rig r;
+            r.engine->readMulti(); expect(r.runUntilIdle());
+            auto m = r.engine->getCurrentMulti();
+            m.set(MultiSnapshot::Transpose, 1, 1); m.set(MultiSnapshot::Volume, 5, 61);
+            r.engine->setCurrentMulti(m);
+            auto panel = [&r](std::vector<uint8_t> b) {
+                r.engine->processIncomingMessageForTest(nullptr, juce::MidiMessage::createSysExMessage(b.data(), (int)b.size()));
+            };
+            panel({ 0x10, 0x02, 0x0B, 0x60, 0x00 });
+            panel({ 0x10, 0x02, 0x0A, 0x00, 0x19, 0x00, 0x7D, 0x01, 0x00, 0x00 });   // -3
+            panel({ 0x10, 0x02, 0x0B, 0x67, 0x00 });
+            panel({ 0x10, 0x02, 0x0A, 0x00, 0x1D, 0x00, 0x05, 0x00, 0x00, 0x00 });   // +5, stops at 63
+            expectEquals(r.engine->getCurrentMulti().transpose(1), -2);
+            expectEquals(r.engine->getCurrentMulti().volume(5), 63);
         }
 
         beginTest("no reply: the read fails cleanly");

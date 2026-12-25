@@ -32,14 +32,26 @@ struct MultiSnapshot
         return true;
     }
 
-    int transpose(int v) const { return (int)(int8_t)settings[(size_t)v]; }
-    int volume(int v) const    { return settings[(size_t)(6 + v)]; }
-    juce::String pan(int v) const
+    // The settings that can be edited live. Each has its own page on the synth, where knob N
+    // is voice N (verified on hardware).
+    enum Setting { Transpose, Volume, Pan, kNumEditable };
+    static int  pageOf(Setting s)     { return s == Transpose ? 0x60 : s == Volume ? 0x67 : 0x61; }
+    static int  indexOf(Setting s)    { return s == Transpose ? 0 : s == Volume ? 6 : 12; }
+    int  get(Setting s, int v) const  { return s == Transpose ? transpose(v) : settings[(size_t)(indexOf(s) + v)]; }
+    void set(Setting s, int v, int value)
+    {
+        const int lo = s == Transpose ? -63 : 0, hi = s == Pan ? 6 : 63;
+        settings[(size_t)(indexOf(s) + v)] = (uint8_t)juce::jlimit(lo, hi, value);
+    }
+    static juce::String panName(int p)
     {
         const char* names[] = { "LEFT", "LF2", "LF1", "MID", "RT1", "RT2", "RIGHT" };
-        const int p = settings[(size_t)(12 + v)];
-        return p < 7 ? juce::String(names[p]) : juce::String("?");
+        return p >= 0 && p < 7 ? juce::String(names[p]) : juce::String("?");
     }
+
+    int transpose(int v) const { return (int)(int8_t)settings[(size_t)v]; }
+    int volume(int v) const    { return settings[(size_t)(6 + v)]; }
+    juce::String pan(int v) const { return panName(settings[(size_t)(12 + v)]); }
     juce::String source(int v) const
     {
         const int s = settings[(size_t)(26 + v)];
