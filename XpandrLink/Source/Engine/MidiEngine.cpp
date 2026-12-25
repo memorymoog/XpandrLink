@@ -322,6 +322,8 @@ void MidiEngine::timerCallback()
         }
     }
 
+    updateVoiceState(now);
+
     // Drain the send queue; the byte-inspection side-effects (lastSentPage/Mode,
     // lastModSentTime_) run via sendScheduler_.onSendSysex, wired in the constructor.
     sendScheduler_.drain(now);
@@ -889,6 +891,15 @@ void MidiEngine::handlePatchDump(const uint8_t* data, int len, juce::String& log
         // Authoritative: sync currentProgram so subsequent nav SysEx deltas compute correctly.
         currentProgram = (int)data[4];
 
+        // The dump a voice read was waiting for: that voice is now selected and known.
+        bool voiceArrived = false;
+        if (data[4] == Oberheim::kScratchpadProgram)
+            if (const int v = readingVoice_.exchange(-1); v >= 0)
+            {
+                activeVoice_ = v;
+                voiceArrived = true;
+            }
+
         const juce::ScopedLock sl(listenerLock);
         lastPatchSysexCache.clear();
         lastPatchSysexCache.push_back(0xF0);
@@ -896,6 +907,8 @@ void MidiEngine::handlePatchDump(const uint8_t* data, int len, juce::String& log
         lastPatchSysexCache.push_back(0xF7);
         lastDecodedPatchCache = raw;
         for (auto* l : listeners) l->onPatchReceived(raw, (int)data[4]);
+        if (voiceArrived)
+            for (auto* l : listeners) l->onVoiceStateChanged(false);
         logMsg += " -> PATCH OK (prog=" + juce::String((int)data[4]) + ")";
     } else {
         logMsg += " [PATCH-FORMAT-MISMATCH: len=" + juce::String(len)
@@ -1135,9 +1148,93 @@ void MidiEngine::sendAllNotesOff()
 {
     // Every channel: on firmware 1.4+ an All Notes Off only releases notes that arrived on
     // that same channel, so channel 1 alone missed voices played on their own channels.
-    if (midiOutputBackend_->isOpen())
-        for (int ch = 1; ch <= 16; ++ch)
-            midiOutputBackend_->send(juce::MidiMessage::allNotesOff(ch));
+    if (!midiOutputBackend_->isOpen()) return;
+
+    // Editing one voice of a multi: leave the other five playing.
+    if (const int voice = activeVoice_; voice >= 0)
+    {
+        midiOutputBackend_->send(juce::MidiMessage::allNotesOff(voice + 1));
+        return;
+    }
+    for (int ch = 1; ch <= 16; ++ch)
+        midiOutputBackend_->send(juce::MidiMessage::allNotesOff(ch));
+}
+
+bool MidiEngine::selectVoice(int voice)
+{
+    if (voice < 0 || voice >= Oberheim::kNumVoices) return false;
+    if (!midiOutputBackend_->isOpen() || readingVoice_ >= 0) return false;
+
+    panelVoice_     = -1;
+    followPanel_    = true;
+    activeVoice_    = -1;      // nothing is safely selected until the dump arrives
+    readingVoice_   = voice;
+    voiceReadStart_ = juce::Time::getMillisecondCounter();
+
+    const auto id   = (uint8_t)sysexID;
+    const int  mask = 0x04 << voice;
+    enqueueMessage({ 0xF0, 0x10, id, 0x0D, 0x02, 0x00, 0xF7 }, Oberheim::kVoiceSelectGapMs);
+    enqueueMessage({ 0xF0, 0x10, id, 0x0D, (uint8_t)(mask & 0x7F), (uint8_t)(mask >> 7), 0xF7 },
+                   Oberheim::kVoiceSelectGapMs);
+    enqueueMessage({ 0xF0, 0x10, id, 0x07, (uint8_t)Oberheim::kScratchpadProgram, 0xF7 },
+                   Oberheim::kVoiceStoreGapMs);
+    enqueueAction([this] { requestPatchDump(Oberheim::kScratchpadProgram); }, 0);
+
+    // The buttons may have moved the synth to another page.
+    sendScheduler_.forgetPage();
+    notifyVoiceState(false);
+    return true;
+}
+
+void MidiEngine::notifyVoiceState(bool readFailed)
+{
+    const juce::ScopedLock sl(listenerLock);
+    for (auto* l : listeners) l->onVoiceStateChanged(readFailed);
+}
+
+// Message thread, every timer tick.
+void MidiEngine::updateVoiceState(juce::uint32 now)
+{
+    if (readingVoice_ >= 0)
+    {
+        if ((juce::int32)(now - voiceReadStart_) > voiceReadTimeoutMs_)
+        {
+            readingVoice_ = -1;
+            notifyVoiceState(true);
+        }
+        return;
+    }
+    if (const int v = panelVoice_; v >= 0
+        && (juce::int32)(now - panelVoiceTime_.load()) >= Oberheim::kPanelVoiceDebounceMs)
+    {
+        panelVoice_ = -1;
+        selectVoice(v);
+    }
+}
+
+// Front-panel SINGLE / MULTI / Patch Edit buttons (cmd=0x0D). Bit 0 = SINGLE, bit 1 = MULTI,
+// bits 2-7 = voices 1-6; several held together arrive OR'd.
+void MidiEngine::handleProgrammerMode(const uint8_t* data, juce::String& logMsg)
+{
+    const int mask = (data[3] & 0x7F) | ((data[4] & 0x01) << 7);
+    logMsg += " ProgrammerMode mask=0x" + juce::String::toHexString(mask);
+    if (readingVoice_ >= 0) return;   // our own select sequence is running
+
+    if (mask & 0x01)      followPanel_ = false;
+    else if (mask & 0x02) followPanel_ = true;
+
+    const int voices = mask >> 2;
+    int voice = -1;
+    if (voices != 0 && (voices & (voices - 1)) == 0)
+        for (int i = 0; i < Oberheim::kNumVoices; ++i)
+            if (voices == (1 << i)) voice = i;
+
+    // One voice: follow it once the press has settled. Anything else (a chord, MULTI,
+    // SINGLE) means no single voice is selected any more.
+    panelVoiceTime_ = juce::Time::getMillisecondCounter();
+    panelVoice_     = followPanel_ ? voice : -1;
+    if (voice >= 0 && !followPanel_) return;
+    if (voice < 0 && activeVoice_.exchange(-1) >= 0) notifyVoiceState(false);
 }
 
 void MidiEngine::storePatchToSlot(int slot)
@@ -1282,6 +1379,7 @@ void MidiEngine::handleIncomingMidiMessage(juce::MidiInput* source, const juce::
             else if (cmd == 0x01)              handlePatchDump      (data, len, logMsg);
             else if (cmd == 0x0F)              handleModRouting     (data, len, logMsg);
             else if (cmd == 0x0E && len >= 4)  handleProgramNav     (data,      logMsg);
+            else if (cmd == 0x0D && len >= 5)  handleProgrammerMode (data,      logMsg);
         }
     } else if (message.isProgramChange()) {
         int progNum = message.getProgramChangeNumber();

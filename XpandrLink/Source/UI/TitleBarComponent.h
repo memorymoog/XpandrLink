@@ -1,5 +1,6 @@
 #pragma once
 #include <JuceHeader.h>
+#include <array>
 #include <functional>
 #include <atomic>
 #include "HardwareButtonLookAndFeel.h"
@@ -35,6 +36,7 @@ public:
     // Setters — parent pushes state in
     void setPatchName(const juce::String& name);
     void setProgramNumber(int n);
+    void setActiveVoice(int voice);    // 0-5, or -1 for none
     void flashMidiLed(bool isInput);   // thread-safe; may be called from MIDI thread
 
     // Queries — parent reads position for browser panel placement
@@ -44,6 +46,7 @@ public:
     std::function<void()>    onPrevClicked;
     std::function<void()>    onNextClicked;
     std::function<void()>    onLibraryClicked;
+    std::function<void(int)> onVoiceClicked;
     std::function<void(int)> onPatchNumberEdited;
 
 private:
@@ -51,6 +54,8 @@ private:
 
     juce::Label       patchNameLabel, patchNumberLabel;
     juce::TextButton  btnPrev{"<"}, btnNext{">"}, btnLibrary;
+    juce::Label       voiceLabel_;
+    std::array<juce::TextButton, 6> voiceButtons_;
     juce::Label       midiInLabel, midiOutLabel;
     MidiActivityIndicator ledIn, ledOut;
     std::atomic<bool> midiInFlashPending  { false };

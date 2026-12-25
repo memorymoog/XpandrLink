@@ -32,4 +32,12 @@ namespace Oberheim
     // stored program number, so the user's other patches in synth memory are never
     // overwritten by an audition/load. Matrix-12 banks are 0..99; 99 is the last slot.
     constexpr int kScratchpadProgram = 99;
+
+    // Voice select/read sequence. The gaps are conservative: a store that lands before the
+    // voice selection has settled would save the wrong edit buffer.
+    constexpr int kNumVoices          = 6;
+    constexpr int kVoiceSelectGapMs   = 150;  // after each programmer-mode button
+    constexpr int kVoiceStoreGapMs    = 150;  // STORE -> dump request
+    constexpr int kVoiceReadTimeoutMs = 4000; // no dump by now means no MIDI return path
+    constexpr int kPanelVoiceDebounceMs = 400; // front-panel presses can be multi-button chords
 }

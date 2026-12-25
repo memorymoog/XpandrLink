@@ -6,6 +6,7 @@
 #include <functional>
 #include "IMidiBackend.h"
 #include "MidiSendQueue.h"
+#include "../Data/OberheimDefs.h"
 
 class MidiEngine : public juce::MidiInputCallback,
                    public juce::ChangeListener,
@@ -71,6 +72,9 @@ public:
         // Listener should update any displayed patch-number UI to this value so it doesn't
         // show a slot the patch was never actually written to.
         virtual void onPatchSentToSynth(int /*programNumber*/) {}
+        // The selected voice, or the read in progress, changed (see selectVoice). May be
+        // called on the MIDI thread. readFailed: the synth never answered the dump request.
+        virtual void onVoiceStateChanged(bool /*readFailed*/) {}
 
     private:
         friend class MidiEngine;
@@ -192,7 +196,22 @@ public:
     // Intended for bank restore — normal audition/load should use sendPatchToSynth().
     void sendPatchBytesToSlot(const std::vector<uint8_t>& sysex399, int targetSlot);
 
+    // ---- Voices within a multi (0-5) ------------------------------------------------
+    // Select one voice EXCLUSIVELY and read its live edit buffer into the editor:
+    //   MULTI button (clears any selection) -> voice button -> STORE to the scratchpad ->
+    //   request the scratchpad.
+    // Without the MULTI press the voice is ADDED to the selection and later edits or patch
+    // loads hit both voices. The store is what makes unsaved edits readable: a dump request
+    // alone only ever returns stored memory. Verified on an Xpander, December 2026.
+    // Returns false if there is no MIDI output or a read is already running.
+    bool selectVoice(int voice);
+    int  getActiveVoice() const  { return activeVoice_; }    // -1 = none
+    int  getReadingVoice() const { return readingVoice_; }   // -1 = idle
+    bool isVoiceMode() const     { return activeVoice_ >= 0 || readingVoice_ >= 0; }
+    void setVoiceReadTimeoutForTest(int ms) { voiceReadTimeoutMs_ = ms; }
+
     // Send an all-notes-off message to the synth output immediately (bypasses the queue).
+    // With a voice selected only that voice's channel is silenced (voice N on channel N).
     // Call this before starting a bank send to silence any held notes.
     void sendAllNotesOff();
 
@@ -325,6 +344,9 @@ private:
     void handlePatchDump      (const uint8_t* data, int len,      juce::String& logMsg);
     void handleModRouting     (const uint8_t* data, int len,      juce::String& logMsg);
     void handleProgramNav     (const uint8_t* data,               juce::String& logMsg);
+    void handleProgrammerMode (const uint8_t* data,               juce::String& logMsg);
+    void updateVoiceState(juce::uint32 now);
+    void notifyVoiceState(bool readFailed);
     void syncMidiInputCallbacks();
     void syncMidiOutputFromDeviceManager();
     juce::AudioDeviceManager& activeManager();
@@ -425,6 +447,16 @@ private:
     // number before a drain survives at the UI-update cadence (~5ms); the separate
     // hardware-send throttle lives in pendingCcSend_/lastCcSendTime_ below.
     std::array<std::atomic<int>, 128> pendingHostCc_;
+
+    // Voice selection. Written on the message thread (selectVoice, timer) and the MIDI
+    // thread (dump received, front-panel buttons).
+    std::atomic<int>  activeVoice_  { -1 };
+    std::atomic<int>  readingVoice_ { -1 };
+    std::atomic<bool> followPanel_  { false };   // synth known to be in Multi mode
+    std::atomic<int>  panelVoice_   { -1 };      // front-panel press waiting out its debounce
+    std::atomic<juce::uint32> panelVoiceTime_ { 0 };
+    juce::uint32 voiceReadStart_ = 0;            // message thread only
+    int voiceReadTimeoutMs_ = Oberheim::kVoiceReadTimeoutMs;
 
     mutable juce::CriticalSection listenerLock;
     std::vector<Listener*> listeners;

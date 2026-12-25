@@ -16,6 +16,7 @@
 #include "PatchRandomizerSafetyTest.h"
 #include "PatchSysexFileTest.h"
 #include "RoutingAndNamingTest.h"
+#include "VoiceSelectTest.h"
 #include "TimbreSpaceEngineTest.h"
 
 int main()

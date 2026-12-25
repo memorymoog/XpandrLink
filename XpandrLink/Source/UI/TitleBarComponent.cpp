@@ -68,6 +68,23 @@ TitleBarComponent::TitleBarComponent()
     btnPrev.onClick = [this] { if (onPrevClicked) onPrevClicked(); };
     btnNext.onClick = [this] { if (onNextClicked) onNextClicked(); };
 
+    // Voice tabs
+    addAndMakeVisible(voiceLabel_);
+    voiceLabel_.setText("VOICE", juce::dontSendNotification);
+    voiceLabel_.setColour(juce::Label::textColourId, juce::Colour(0xff55afd2));
+    voiceLabel_.setFont(juce::Font(juce::FontOptions(10.0f, juce::Font::bold)));
+    voiceLabel_.setJustificationType(juce::Justification::centredRight);
+    for (int i = 0; i < (int)voiceButtons_.size(); ++i)
+    {
+        auto& b = voiceButtons_[(size_t)i];
+        addAndMakeVisible(b);
+        b.setButtonText(juce::String(i + 1));
+        b.setClickingTogglesState(false);
+        b.setTooltip("Edit voice " + juce::String(i + 1) + " of the multi");
+        b.setLookAndFeel(&hwButtonLF_);
+        b.onClick = [this, i] { if (onVoiceClicked) onVoiceClicked(i); };
+    }
+
     // MIDI IN/OUT labels (standalone only — paired with the activity LEDs)
     if (showMidiActivity_)
     {
@@ -93,6 +110,13 @@ TitleBarComponent::~TitleBarComponent()
 {
     btnPrev.setLookAndFeel(nullptr);
     btnNext.setLookAndFeel(nullptr);
+    for (auto& b : voiceButtons_) b.setLookAndFeel(nullptr);
+}
+
+void TitleBarComponent::setActiveVoice(int voice)
+{
+    for (int i = 0; i < (int)voiceButtons_.size(); ++i)
+        voiceButtons_[(size_t)i].setToggleState(i == voice, juce::dontSendNotification);
 }
 
 void TitleBarComponent::paint(juce::Graphics& g)
@@ -184,6 +208,14 @@ void TitleBarComponent::resized()
     const int ctrlTotalW = 28 + 8 + 300 + 8 + 28;  // 300 matches original centering
 
     int cx0 = center.getCentreX() - ctrlTotalW / 2;
+
+    // Voice tabs sit between the wordmark and the patch display.
+    {
+        const int tabW = 32, gap = 4, n = (int)voiceButtons_.size();
+        int x = cx0 - 20 - (n * tabW + (n - 1) * gap);
+        voiceLabel_.setBounds(x - 50, cy - 9, 46, 18);
+        for (auto& b : voiceButtons_) { b.setBounds(x, cy - 15, tabW, 30); x += tabW + gap; }
+    }
     btnPrev.setBounds(cx0, cy - 15, 28, 30);
     cx0 += 28 + 8;
 

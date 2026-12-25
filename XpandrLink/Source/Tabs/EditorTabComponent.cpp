@@ -52,6 +52,8 @@ EditorTabComponent::EditorTabComponent(MidiEngine& e, ModAssignmentLogic& modLog
         if (cur < total) programSelector.setSelectedId(cur + 1, juce::sendNotification);
     };
     titleBar_->onLibraryClicked    = [this] { openOrClosePatchBrowser(); };
+    titleBar_->onVoiceClicked      = [this](int v) { selectVoiceTab(v); };
+    titleBar_->setActiveVoice(midiEngine.getActiveVoice());
     titleBar_->onPatchNumberEdited = [this](int n) { loadPatchFromHardware(n); };
 
     // Old controls — hidden; kept for internal use
@@ -172,6 +174,7 @@ EditorTabComponent::EditorTabComponent(MidiEngine& e, ModAssignmentLogic& modLog
         [this] { if (midiSettingsPanel_) midiSettingsPanel_->refresh(); });
     bottomPaneManager_.addAction(&btnMute_,    [this] { midiEngine.sendMidiMute(); });
 
+    addChildComponent(busyOverlay_);
     addChildComponent(logEditor);  // hidden — debug log kept for internal use
     logEditor.setMultiLine(true, true);
     logEditor.setReadOnly(true);
@@ -1175,4 +1178,36 @@ void EditorTabComponent::resized()
         area.reduce(10, 10);
     }
     voiceArch->setBounds(area);
+    busyOverlay_.setBounds(getLocalBounds());
+}
+
+void EditorTabComponent::selectVoiceTab(int voice)
+{
+    if (!midiEngine.isMidiOutputOpen())
+    {
+        juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon, "No MIDI output",
+            "Click MIDI at the bottom and choose the output connected to the synth's MIDI IN.");
+        return;
+    }
+    midiEngine.selectVoice(voice);
+}
+
+void EditorTabComponent::onVoiceStateChanged(bool readFailed)
+{
+    juce::Component::SafePointer<EditorTabComponent> safeThis(this);
+    juce::MessageManager::callAsync([safeThis, readFailed] {
+        if (safeThis == nullptr) return;
+        const int reading = safeThis->midiEngine.getReadingVoice();
+        const int active  = safeThis->midiEngine.getActiveVoice();
+        safeThis->titleBar_->setActiveVoice(reading >= 0 ? reading : active);
+        safeThis->busyOverlay_.text = "READING VOICE " + juce::String(reading + 1);
+        safeThis->busyOverlay_.setVisible(reading >= 0);
+        if (reading >= 0) safeThis->busyOverlay_.toFront(false);
+        if (readFailed)
+            juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
+                "The synth didn't answer",
+                "The voice was not loaded into the editor.\n\n"
+                "Check the cable from the synth's MIDI OUT, the input chosen in the MIDI pane, "
+                "and that SYSTEMX is on under MASTER > MIDI > ENABLES.");
+    });
 }

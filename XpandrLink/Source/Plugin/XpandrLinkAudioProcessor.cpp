@@ -117,6 +117,11 @@ void XpandrLinkAudioProcessor::parameterValueChanged (int parameterIndex, float 
     if (midiEngine.isInHardwareUpdateMode())
         return;
 
+    // With a voice tab active these parameters mean "whichever voice is showing", so host
+    // automation would follow the tab and overwrite the wrong voice.
+    if (midiEngine.isVoiceMode())
+        return;
+
     const auto* entry = paramBridge.getEntry (parameterIndex);
     if (entry == nullptr) return;
 
@@ -219,6 +224,7 @@ void XpandrLinkAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
             cachedPatch[5] = (uint8_t)Oberheim::kScratchpadProgram;
         juce::MemoryBlock mb (cachedPatch.data(), cachedPatch.size());
         state.setAttribute ("cachedPatch", mb.toBase64Encoding());
+        state.setAttribute ("voiceMode", midiEngine.isVoiceMode() ? 1 : 0);
     }
 
     // All AU parameter values (normalized 0..1 stored as double for precision)
@@ -240,6 +246,9 @@ void XpandrLinkAudioProcessor::setStateInformation (const void* data, int sizeIn
     juce::String inputName  = xml->getStringAttribute ("midiInput");
     juce::String outputName = xml->getStringAttribute ("midiOutput");
     juce::String patchB64   = xml->getStringAttribute ("cachedPatch");
+    // Saved while editing one voice of a multi: show the patch, but don't push it to the
+    // synth on load -- it would land on whichever voice happens to be selected.
+    const bool   voiceMode  = xml->getBoolAttribute ("voiceMode", false);
 
     // Set the patch cache synchronously so it is available immediately if the editor
     // opens before the callAsync block below has a chance to run (race otherwise).
@@ -255,7 +264,7 @@ void XpandrLinkAudioProcessor::setStateInformation (const void* data, int sizeIn
     }
 
     juce::WeakReference<MidiEngine> weakEngine (&midiEngine);
-    juce::MessageManager::callAsync ([weakEngine, inputName, outputName, patchB64]
+    juce::MessageManager::callAsync ([weakEngine, inputName, outputName, patchB64, voiceMode]
     {
         if (weakEngine == nullptr) return;
         // Restore all saved inputs (comma-separated; single name is backward-compatible)
@@ -274,6 +283,7 @@ void XpandrLinkAudioProcessor::setStateInformation (const void* data, int sizeIn
         if (patchB64.isNotEmpty())
         {
             weakEngine->broadcastCachedPatch();
+            if (voiceMode) return;
 
             auto sent = std::make_shared<bool> (false);
             for (int delayMs : { 2000, 5000, 10000, 20000 })

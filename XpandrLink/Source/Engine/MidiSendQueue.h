@@ -32,6 +32,10 @@ public:
     // stay correct across the uint32 ms-counter wraparound (~49-day period).
     void drain(juce::uint32 now);
 
+    // The hardware's page is no longer known (e.g. a voice was selected): make the next
+    // parameter edit send its page-select even if it matches the last one we queued.
+    void forgetPage() { lastQueuedPage_ = -1; lastQueuedMode_ = -1; }
+
     // Clear the queue and the queued-page dedup state. Does NOT touch nextSendTime_ --
     // matches the historical setMidiOutput/destructor behavior exactly.
     void reset();

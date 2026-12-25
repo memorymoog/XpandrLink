@@ -41,6 +41,7 @@ public:
     void onSysexIDDetected(int id) override;
     void onModulationEditFromHardware(const MidiEngine::ModEdit& edit) override;
     void onPatchSentToSynth(int programNumber) override;
+    void onVoiceStateChanged(bool readFailed) override;
 
     std::vector<uint8_t> buildCurrentPatchSysex() const;
 
@@ -116,6 +117,22 @@ private:
     juce::TextButton btnMod{"Mod"}, btnAdv{"PAGE2"}, btnRndMorph{"RND/MORPH"}, btnSpace{"SPACE"}, btnCc{"CC"}, btnMidi{"MIDI"};
     juce::TextButton btnInit_{"INIT PATCH"}, btnMute_{"MUTE"}, btnTuneAll_{"TUNE ALL"};
     BottomPaneManager bottomPaneManager_;
+
+    // Covers the editor while a voice is being read, so an edit can't slip in between the
+    // store and the dump and then be shown as undone.
+    struct BusyOverlay : juce::Component
+    {
+        juce::String text;
+        void paint(juce::Graphics& g) override
+        {
+            g.fillAll(juce::Colours::black.withAlpha(0.45f));
+            g.setColour(juce::Colour(0xffbfffd7));
+            g.setFont(juce::Font(juce::FontOptions(20.0f, juce::Font::bold)));
+            g.drawText(text, getLocalBounds(), juce::Justification::centred);
+        }
+    };
+    BusyOverlay busyOverlay_;
+    void selectVoiceTab(int voice);
 
     juce::TextEditor logEditor;
     juce::StringArray lastLogLines;   // ring buffer — capped at kLogCap entries
