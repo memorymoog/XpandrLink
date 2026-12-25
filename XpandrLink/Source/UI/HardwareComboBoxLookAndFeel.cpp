@@ -57,9 +57,6 @@ void HardwareComboBoxLookAndFeel::drawComboBox(juce::Graphics& g, int width, int
         auto valStr   = box.getText();
         auto vfdFont  = ThemeData::getVfdFont(11.0f);
         g.setFont(vfdFont);
-        g.setColour(theme.vfdGhost);
-        g.drawText(juce::String::repeatedString("~", valStr.length()),
-                   vfdInner, juce::Justification::centredRight);
         g.setColour(theme.textValue);
         g.drawText(valStr, vfdInner, juce::Justification::centredRight);
     }

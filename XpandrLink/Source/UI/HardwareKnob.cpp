@@ -115,9 +115,6 @@ void HardwareKnob::paint(juce::Graphics& g)
             valStr = juce::String((int)val);
         }
         g.setFont(ThemeData::getVfdFont(13.0f));
-        g.setColour(theme.vfdGhost);
-        g.drawText(juce::String::repeatedString("~", juce::jmax(2, valStr.length())),
-                   vfdInner, juce::Justification::centredRight);
         g.setColour(litColor);
         g.drawText(valStr, vfdInner, juce::Justification::centredRight);
     }

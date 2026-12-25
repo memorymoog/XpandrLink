@@ -12,7 +12,7 @@ project(XpandrLink VERSION 1.0.0 LANGUAGES C CXX)
 # can't carry a pre-release suffix some hosts won't parse. Update this to match the
 # current GitHub release tag; PROJECT_VERSION only needs to change for an actual
 # version bump, not every pre-release tag.
-set(XPANDRLINK_RELEASE_LABEL "1.0.0-beta.6+m2")
+set(XPANDRLINK_RELEASE_LABEL "1.0.0-beta.6+m3")
 
 # JUCE lives as a sibling directory (same setup as the previous Projucer config).
 add_subdirectory(../JUCE "${CMAKE_BINARY_DIR}/JUCE" EXCLUDE_FROM_ALL)
@@ -25,11 +25,11 @@ else()
 endif()
 
 # Font as binary data (replaces JuceLibraryCode/BinaryData.cpp from Projucer).
-# NOTE: juce_add_binary_data strips the hyphen from 'DSEG14Classic-BoldItalic.ttf',
-# producing the symbol 'BinaryData::DSEG14ClassicBoldItalic_ttf' (same as Projucer).
+# NOTE: juce_add_binary_data strips the hyphen from the file name, producing the symbol
+# 'BinaryData::IBMPlexSansCondensedSemiBold_ttf'.
 juce_add_binary_data(XpandrLinkBinaryData
     SOURCES
-        Resources/DSEG14Classic-BoldItalic.ttf
+        Resources/IBMPlexSansCondensed-SemiBold.ttf
         Resources/InitPatch.syx
 )
 

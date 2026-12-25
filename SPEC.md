@@ -274,7 +274,7 @@ The Matrix-12 emits rotary-knob param changes (cmd `0x0A`, KNOB_COL) **without**
 
 ### Binary-Data Symbol Names
 
-`juce_add_binary_data` strips the hyphen from `DSEG14Classic-BoldItalic.ttf` → `BinaryData::DSEG14ClassicBoldItalic_ttf` (same as Projucer; **not** hyphen→underscore). Do not assume underscore — it will break the build.
+`juce_add_binary_data` strips the hyphen from `IBMPlexSansCondensed-SemiBold.ttf` → `BinaryData::IBMPlexSansCondensedSemiBold_ttf` (same as Projucer; **not** hyphen→underscore). Do not assume underscore — it will break the build.
 
 ---
 

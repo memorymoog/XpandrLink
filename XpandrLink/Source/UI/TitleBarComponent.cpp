@@ -15,7 +15,7 @@ TitleBarComponent::TitleBarComponent()
     patchNameLabel.setText("--------", juce::dontSendNotification);
     patchNameLabel.setColour(juce::Label::textColourId, juce::Colour(0xffbfffd7));
     patchNameLabel.setColour(juce::Label::backgroundColourId, juce::Colours::transparentBlack);
-    patchNameLabel.setFont(ThemeData::getVfdFont(20.0f));
+    patchNameLabel.setFont(ThemeData::getVfdFont(16.0f));
     patchNameLabel.setJustificationType(juce::Justification::centredRight);
     patchNameLabel.setEditable(false, false, false);
     patchNameLabel.setInterceptsMouseClicks(false, false);
@@ -25,7 +25,7 @@ TitleBarComponent::TitleBarComponent()
     patchNumberLabel.setText("00", juce::dontSendNotification);
     patchNumberLabel.setColour(juce::Label::textColourId,             juce::Colour(0xffbfffd7));
     patchNumberLabel.setColour(juce::Label::backgroundColourId,       juce::Colours::transparentBlack);
-    patchNumberLabel.setFont(ThemeData::getVfdFont(20.0f));
+    patchNumberLabel.setFont(ThemeData::getVfdFont(16.0f));
     patchNumberLabel.setJustificationType(juce::Justification::centred);
     patchNumberLabel.setEditable(true, false, true);
     patchNumberLabel.setColour(juce::Label::backgroundWhenEditingColourId, juce::Colour(0xff0a2d16));
@@ -35,7 +35,7 @@ TitleBarComponent::TitleBarComponent()
         if (auto* ed = patchNumberLabel.getCurrentTextEditor()) {
             ed->setInputRestrictions(2, "0123456789");
             ed->setJustification(juce::Justification::centred);
-            ed->setFont(ThemeData::getVfdFont(20.0f));
+            ed->setFont(ThemeData::getVfdFont(16.0f));
             ed->setColour(juce::TextEditor::highlightColourId, juce::Colour(0xff1c4028));
             ed->selectAll();
         }
@@ -147,7 +147,7 @@ void TitleBarComponent::paint(juce::Graphics& g)
                    juce::Justification::topLeft, false);
     }
 
-    // VFD strip background + ghost segments (only once resized() has set the areas)
+    // VFD strip background (only once resized() has set the areas)
     if (!vfdNameArea.isEmpty())
     {
         auto stripLeft  = vfdNameArea.getX() - 14;
@@ -165,11 +165,6 @@ void TitleBarComponent::paint(juce::Graphics& g)
         float sepX = (float)(vfdNameArea.getRight() + 14);
         g.setColour(theme.groupOutline.brighter(0.5f));
         g.drawLine(sepX, stripR.getY() + 4.0f, sepX, stripR.getBottom() - 4.0f, 1.0f);
-
-        g.setFont(ThemeData::getVfdFont(20.0f));
-        g.setColour(theme.vfdGhost);
-        g.drawText("~~~~~~~~", vfdNameArea, juce::Justification::centredRight, false);
-        g.drawText("~~",       vfdNumberArea, juce::Justification::centred, false);
     }
 }
 

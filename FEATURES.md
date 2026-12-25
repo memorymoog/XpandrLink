@@ -15,7 +15,7 @@ invariants) see [SPEC.md](SPEC.md); for end-user workflows see the
   S&H source, keyboard-tracking mod flags for VCO1/VCO2/VCF — in a dedicated bottom pane.
 - **Real-time visualizers**: filter response graph (all 15 filter modes) and a draggable
   five-stage DADSR envelope graph per envelope.
-- **Hardware-faithful UI** — DSEG14 "starburst" VFD font, green-on-dark VFD boxes with
+- **Hardware-faithful UI** — IBM Plex display font, green-on-dark VFD boxes with
   ghost segments, LED toggles, cyan knob arcs (see [DESIGN.md](DESIGN.md)). Uniform-scale
   window resize (16:10 aspect-locked).
 - **Direct numeric entry** — double-click any VFD value box and type the value; click the

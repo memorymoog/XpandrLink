@@ -152,8 +152,7 @@ spec), [ROADMAP.md](ROADMAP.md).
   this project's implementation (deterministic PCA layout, no external ML dependency) is
   original, not derived from their code.
 - **[JUCE](https://juce.com)** framework (GPLv3 open-source license).
-- **[DSEG](https://github.com/keshikan/DSEG)** 14-segment font by keshikan (SIL OFL 1.1) —
-  the VFD display face.
+- **[IBM Plex Sans Condensed](https://github.com/IBM/plex)** (SIL OFL 1.1) — the display face.
 - Oberheim is a trademark of its respective owner; this project is not affiliated with or
   endorsed by Oberheim.
 

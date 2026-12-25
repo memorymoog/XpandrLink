@@ -242,7 +242,7 @@ For each ramp:
 **LFO 1–5 (tabbed):**
 Advanced LFO trigger flags.
 
-All Page 2 buttons render in VFD style (DSEG14 font) without LEDs; active state is shown by an underscore beneath the label.
+All Page 2 buttons render in the display style; active state is shown by a bar beneath the label.
 
 ---
 

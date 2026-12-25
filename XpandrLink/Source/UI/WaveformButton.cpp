@@ -49,7 +49,7 @@ void WaveformButton::paintButton(juce::Graphics& g, bool, bool)
         g.setColour(theme.vfdBorder);
         g.drawRect(vfdBox, 1.0f);
         // Text and underscore in separate bands (prevents glyph overlap: FREE→EBEE etc.)
-        auto textArea  = vfdBox.withTrimmedBottom(vfdBox.getHeight() * 0.34f);
+        auto textArea  = vfdBox.withTrimmedBottom(3.0f);
         g.setColour(on ? theme.textValue : theme.vfdDim);
         float fs = 11.0f;
         auto fnt = ThemeData::getVfdFont(fs);
@@ -58,18 +58,19 @@ void WaveformButton::paintButton(juce::Graphics& g, bool, bool)
             fnt = ThemeData::getVfdFont(fs);
         }
         g.setFont(fnt);
-        g.drawText(lbl, textArea.toNearestInt(), juce::Justification::centredBottom);
+        g.drawText(lbl, textArea.toNearestInt(), juce::Justification::centred);
         if (on) {
             auto underArea = vfdBox.withTrimmedTop(vfdBox.getHeight() * 0.60f)
                                    .withTrimmedBottom(2.0f);
             g.setColour(theme.textValue);
-            g.drawText(juce::String::repeatedString("_", lbl.length()),
-                       underArea.toNearestInt(), juce::Justification::centredBottom);
+            const float uw = juce::jmin(underArea.getWidth() - 6.0f, fontStringWidth(fnt, lbl));
+            g.fillRect(juce::Rectangle<float>(uw, 1.5f)
+                           .withCentre({ underArea.getCentreX(), underArea.getBottom() - 2.0f }));
         }
         return;
     }
 
-    // WLIST: 9×9 LED + VFD box behind text (11px DSEG14) + underscore when active
+    // WLIST: 9×9 LED + VFD box behind text + underscore when active
     float ledD = 9.0f;
     float ledX = bounds.getX() + 2.0f;
     float ledY = bounds.getCentreY() - ledD * 0.5f;
@@ -92,7 +93,7 @@ void WaveformButton::paintButton(juce::Graphics& g, bool, bool)
     bool alwaysActive = getProperties().contains("alwaysActive");
     bool on = alwaysActive || getToggleState();
     g.setColour(on ? theme.textValue : theme.vfdDim);
-    auto textArea = vfdR.withTrimmedBottom(vfdR.getHeight() * 0.34f);
+    auto textArea = vfdR.withTrimmedBottom(3.0f);
     float fs = 11.0f;
     auto fnt = ThemeData::getVfdFont(fs);
     while (fs > 7.5f && fontStringWidth(fnt, getName()) > (float)textArea.getWidth()) {
@@ -100,16 +101,15 @@ void WaveformButton::paintButton(juce::Graphics& g, bool, bool)
         fnt = ThemeData::getVfdFont(fs);
     }
     g.setFont(fnt);
-    g.drawText(getName(), textArea.toNearestInt(), juce::Justification::centredBottom);
+    g.drawText(getName(), textArea.toNearestInt(), juce::Justification::centred);
     if (on) {
-        // Trim 2px from VFD bottom so the DSEG14 "_" bar renders at y≈22-23,
-        // clearly inside the VFD box rather than at the border (y=25).
+        // Active marker: a bar under the text, clearly inside the box.
         auto underArea = vfdR.withTrimmedTop(vfdR.getHeight() * 0.60f)
                              .withTrimmedBottom(2.0f);
         g.setColour(theme.textValue);
-        g.setFont(ThemeData::getVfdFont(11.0f));
-        g.drawText(juce::String::repeatedString("_", getName().length()),
-                   underArea.toNearestInt(), juce::Justification::centredBottom);
+        const float uw = juce::jmin(underArea.getWidth() - 6.0f, fontStringWidth(fnt, getName()));
+        g.fillRect(juce::Rectangle<float>(uw, 1.5f)
+                       .withCentre({ underArea.getCentreX(), underArea.getBottom() - 2.0f }));
     }
 
     if (!isEnabled())

@@ -86,7 +86,7 @@ void VfdDropdown::paint(juce::Graphics& g)
     g.setColour(theme.vfdBorder);
     g.drawRect(vfdArea, 1.0f);
 
-    // Current selection in DSEG14 — use the smaller P2 font for the short P2 boxes so
+    // Current selection — use the smaller P2 font for the short P2 boxes so
     // dropdowns read at the same text height as the P2 buttons (and don't look taller);
     // the taller main-editor dropdown boxes keep the larger 13px font.
     if (selectedIdx >= 0 && selectedIdx < items.size())
@@ -94,8 +94,6 @@ void VfdDropdown::paint(juce::Graphics& g)
         auto inner  = vfdArea.reduced(3, 1).toNearestInt();
         auto valStr = items[selectedIdx];
         g.setFont(ThemeData::getVfdFont(vfdArea.getHeight() < 30.0f ? 11.0f : 13.0f));
-        g.setColour(theme.vfdGhost);
-        g.drawText(juce::String::repeatedString("~", juce::jmax(2, valStr.length())), inner, juce::Justification::centredLeft);
         g.setColour(theme.textValue);
         g.drawText(valStr, inner, juce::Justification::centredLeft);
     }

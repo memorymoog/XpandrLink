@@ -38,8 +38,6 @@ struct ThemeData
 
     // --- VFD deactivated/off-state text colour (readable, brighter) ---
     juce::Colour vfdDim;
-    // --- VFD ghost backing segments drawn behind a lit value (much dimmer than vfdDim) ---
-    juce::Colour vfdGhost;
     // --- VFD display border (greenish, per --vfd-border) ---
     juce::Colour vfdBorder;
 
@@ -80,9 +78,6 @@ struct ThemeData
             // VFD off-state text — brightened so deactivated text + dropdown items read
             // clearly against the darker-green vfdBackground (sRGB 95,160,122).
             t.vfdDim              = juce::Colour(0xff5fa07a);
-            // Ghost backing segments behind a lit value — stays dim so active readouts
-            // (knob values, patch name) don't look like they have heavy ghosting.
-            t.vfdGhost            = juce::Colour(0xff28403a);
             // VFD display border — --vfd-border: rgb(28,64,40)
             t.vfdBorder           = juce::Colour(0xff1c4028);
 
@@ -91,17 +86,20 @@ struct ThemeData
         return t;
     }
 
-    // Returns the DSEG14 typeface at the requested pixel height.
+    // Returns the display typeface (IBM Plex Sans Condensed SemiBold) used in every green
+    // readout. Sizes at the call sites were chosen for a segment font whose capitals fill the
+    // whole height; kDisplayScale brings a text face to a matching, readable size.
     // Falls back to the default monospace font if BinaryData is not yet available.
     static juce::Font getVfdFont(float pixelHeight)
     {
+        constexpr float kDisplayScale = 1.45f;
         auto& face = vfdFaceRef();
         if (face == nullptr)
             face = juce::Typeface::createSystemTypefaceFor(
-                BinaryData::DSEG14ClassicBoldItalic_ttf,
-                BinaryData::DSEG14ClassicBoldItalic_ttfSize);
+                BinaryData::IBMPlexSansCondensedSemiBold_ttf,
+                BinaryData::IBMPlexSansCondensedSemiBold_ttfSize);
         if (face != nullptr)
-            return juce::Font(juce::FontOptions(face).withHeight(pixelHeight));
+            return juce::Font(juce::FontOptions(face).withHeight(pixelHeight * kDisplayScale));
         return juce::Font(juce::FontOptions(
             juce::Font::getDefaultMonospacedFontName(), pixelHeight, juce::Font::bold));
     }
@@ -149,7 +147,6 @@ public:
         t.ledOff              = juce::Colour(0xff003300);
         t.signalFlowLine      = juce::Colour(0xff0088ff).withAlpha(0.3f);
         t.vfdDim              = juce::Colour(0xff1a3320);
-        t.vfdGhost            = juce::Colour(0xff1a3320);
         
         return t;
     }
