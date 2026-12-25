@@ -165,7 +165,10 @@ EditorTabComponent::EditorTabComponent(MidiEngine& e, ModAssignmentLogic& modLog
 
     // Register in left→right order. Panes toggle a panel; actions fire a command.
     // (fullModMatrix is populated by onPatchReceived, not here — see history.)
-    bottomPaneManager_.onLayoutChanged = [this] { resized(); };
+    bottomPaneManager_.onLayoutChanged = [this] {
+        modAssignmentLogic.openPaneName = bottomPaneManager_.openPaneName();
+        resized();
+    };
     bottomPaneManager_.addPane(&btnMod,      fullModMatrix.get());
     bottomPaneManager_.addPane(&btnBridge,   bridgePanel_.get());
     bottomPaneManager_.addPane(&btnAdv,      advancedPanel.get());
@@ -360,6 +363,14 @@ EditorTabComponent::EditorTabComponent(MidiEngine& e, ModAssignmentLogic& modLog
             if (safeThis != nullptr)
                 safeThis->createRouting(srcIdx, destIdx, safeThis->modAssignmentLogic.getPendingAmount());
         });
+    });
+
+    // Reopen whichever pane was showing when the window was last closed. Deferred so it runs
+    // after the cached patch above has reached the controls (SPACE snapshots them on opening).
+    juce::Component::SafePointer<EditorTabComponent> safeSelf(this);
+    juce::MessageManager::callAsync([safeSelf] {
+        if (safeSelf != nullptr)
+            safeSelf->bottomPaneManager_.openPaneByName(safeSelf->modAssignmentLogic.openPaneName);
     });
 }
 

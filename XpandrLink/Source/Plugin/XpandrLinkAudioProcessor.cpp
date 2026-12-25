@@ -244,6 +244,8 @@ void XpandrLinkAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
     for (int i = first; i < params.size(); ++i)
         paramsEl->setAttribute ("p" + juce::String (i - first), (double)params[i]->getValue());
 
+    state.setAttribute ("openPane", modAssignmentLogic.openPaneName);
+
     auto* lanesEl = state.createNewChildElement ("Lanes");
     for (int i = 0; i < first; ++i)
         lanesEl->setAttribute (ModulationBridge::laneId (i), (double)params[i]->getValue());
@@ -280,6 +282,8 @@ void XpandrLinkAudioProcessor::setStateInformation (const void* data, int sizeIn
             midiEngine.setCachedPatch (bytes);
         }
     }
+
+    modAssignmentLogic.openPaneName = xml->getStringAttribute ("openPane");
 
     juce::WeakReference<MidiEngine> weakEngine (&midiEngine);
     juce::MessageManager::callAsync ([weakEngine, inputName, outputName, patchB64, voiceMode]

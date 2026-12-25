@@ -12,6 +12,10 @@
 class ModAssignmentLogic
 {
 public:
+    // Name of the bottom pane showing in the editor, or empty. Kept here because this object
+    // belongs to the plug-in, not the window, so it survives closing and reopening the window.
+    juce::String openPaneName;
+
     ModAssignmentLogic() = default;
 
     // paramID → destination index (0-46), or -1 if not a mod destination

@@ -97,6 +97,24 @@ public:
                 e.panel->setVisible(false);
     }
 
+    // Open pane identified by its button text, which stays valid if panes are reordered.
+    juce::String openPaneName() const
+    {
+        return isOpen() ? entries_[(size_t)openIndex_].btn->getButtonText() : juce::String();
+    }
+    void openPaneByName(const juce::String& name)
+    {
+        if (name.isEmpty()) return;
+        for (int i = 0; i < static_cast<int>(entries_.size()); ++i)
+            if (entries_[(size_t)i].panel != nullptr && i != openIndex_
+                && entries_[(size_t)i].btn->getButtonText() == name)
+            {
+                toggle(i);
+                if (onLayoutChanged) onLayoutChanged();
+                return;
+            }
+    }
+
     bool isOpen()    const { return openIndex_ >= 0; }
     int  openIndex() const { return openIndex_; }
 

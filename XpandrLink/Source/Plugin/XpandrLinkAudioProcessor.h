@@ -60,6 +60,8 @@ public:
     MidiEngine&            getMidiEngine()            { return midiEngine; }
     ModAssignmentLogic&    getModAssignmentLogic()    { return modAssignmentLogic; }
 
+    int editorWidth = 0;   // last window width, so reopening keeps the size (0 = never opened)
+
     //==============================================================================
     // AudioProcessorParameter::Listener — host automation → hardware
     void parameterValueChanged (int parameterIndex, float newValue) override;
