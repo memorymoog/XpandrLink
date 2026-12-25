@@ -6,6 +6,7 @@
 #include <functional>
 #include "IMidiBackend.h"
 #include "MidiSendQueue.h"
+#include "ModulationBridge.h"
 #include "../Data/OberheimDefs.h"
 
 class MidiEngine : public juce::MidiInputCallback,
@@ -195,6 +196,9 @@ public:
     // Enqueues the dump + a program-change with 150 ms inter-patch spacing after the PC.
     // Intended for bank restore — normal audition/load should use sendPatchToSynth().
     void sendPatchBytesToSlot(const std::vector<uint8_t>& sysex399, int targetSlot);
+
+    // The 20 DAW modulation lanes. Independent of everything else here except the MIDI port.
+    ModulationBridge& getModulationBridge() { return modulationBridge_; }
 
     // ---- Voices within a multi (0-5) ------------------------------------------------
     // Select one voice EXCLUSIVELY and read its live edit buffer into the editor:
@@ -467,4 +471,13 @@ private:
     std::vector<uint8_t> lastPatchSysexCache;
     // Decoded 196-byte form of lastPatchSysexCache — kept in sync for fast replay to new listeners.
     std::vector<uint8_t> lastDecodedPatchCache;
+
+    // Last member: its timer thread uses the lock and port above.
+    ModulationBridge modulationBridge_ { [this](const juce::MidiMessage& m) {
+        // Same rule as MIDI thru: off the message thread, touch the port only under the lock.
+        const juce::ScopedLock sl(listenerLock);
+        if (!midiOutputBackend_->isOpen()) return false;
+        midiOutputBackend_->send(m);
+        return true;
+    } };
 };

@@ -49,6 +49,7 @@ MidiEngine::MidiEngine(std::unique_ptr<IMidiBackend> backend)
 
 MidiEngine::~MidiEngine()
 {
+    modulationBridge_.stop();
     stopTimer();
     sendScheduler_.reset();
     masterReference.clear();

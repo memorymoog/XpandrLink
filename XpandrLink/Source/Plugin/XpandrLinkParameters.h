@@ -1,13 +1,15 @@
 #pragma once
 #include <JuceHeader.h>
 #include "../Data/XpanderData.h"
+#include "../Engine/ModulationBridge.h"
 #include <unordered_map>
 
 // Builds the AudioProcessor parameter list from XpanderParams and provides O(1) lookup
 // in both directions: (page, paramCol) ↔ AU parameter index.
 //
 // Call the constructor exactly once, from XpandrLinkAudioProcessor's constructor,
-// before any other parameter access.
+// before any other parameter access. The modulation lanes occupy indices 0..19; patch
+// parameters start at kFirstPatchParam.
 class XpandrLinkParameterBridge
 {
 public:
@@ -19,9 +21,26 @@ public:
         bool isButton;
     };
 
+    static constexpr int kFirstPatchParam = ModulationBridge::kNumLanes;
+
     explicit XpandrLinkParameterBridge (juce::AudioProcessor& processor)
     {
-        int auIndex = 0;
+        // Modulation lanes come first so they fill the first pages of the host's parameter
+        // list. Hosts identify parameters by ID, so this doesn't disturb existing projects.
+        for (int lane = 0; lane < ModulationBridge::kNumLanes; ++lane)
+        {
+            const bool bipolar = ModulationBridge::isBipolar (lane);
+            processor.addParameter (new juce::AudioParameterFloat (
+                juce::ParameterID (ModulationBridge::laneId (lane), 1),
+                ModulationBridge::laneName (lane),
+                juce::NormalisableRange<float> (bipolar ? -100.0f : 0.0f, 100.0f),
+                0.0f,
+                juce::AudioParameterFloatAttributes()
+                    .withLabel ("%")
+                    .withStringFromValueFunction ([] (float v, int) { return juce::String (v, 1); })));
+        }
+
+        int auIndex = kFirstPatchParam;
 
         for (const auto& p : XpanderParams)
         {
@@ -93,8 +112,9 @@ public:
 
     const ParamEntry* getEntry (int auIndex) const
     {
-        if (auIndex < 0 || auIndex >= (int)entries.size()) return nullptr;
-        return &entries[(size_t)auIndex];
+        const int i = auIndex - kFirstPatchParam;
+        if (i < 0 || i >= (int)entries.size()) return nullptr;
+        return &entries[(size_t)i];
     }
 
     // Hardware integer value → normalized 0..1 (for setValueNotifyingHost).

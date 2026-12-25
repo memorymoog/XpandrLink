@@ -141,6 +141,9 @@ EditorTabComponent::EditorTabComponent(MidiEngine& e, ModAssignmentLogic& modLog
     addChildComponent(midiSettingsPanel_.get());
     midiSettingsPanel_->onChanged = [this] { saveSettings(); };
 
+    bridgePanel_.reset(new ModulationBridgePanel(midiEngine.getModulationBridge()));
+    addChildComponent(bridgePanel_.get());
+
     // Styling only — BottomPaneManager (addPane/addAction) owns each button's onClick.
     auto styleNavBtn = [&](juce::TextButton& btn) {
         addAndMakeVisible(btn);
@@ -148,6 +151,7 @@ EditorTabComponent::EditorTabComponent(MidiEngine& e, ModAssignmentLogic& modLog
         btn.setLookAndFeel(&hwButtonLF_);
     };
     styleNavBtn(btnMod);
+    styleNavBtn(btnBridge);
     styleNavBtn(btnAdv);
     styleNavBtn(btnRndMorph);
     styleNavBtn(btnSpace);
@@ -163,6 +167,7 @@ EditorTabComponent::EditorTabComponent(MidiEngine& e, ModAssignmentLogic& modLog
     // (fullModMatrix is populated by onPatchReceived, not here — see history.)
     bottomPaneManager_.onLayoutChanged = [this] { resized(); };
     bottomPaneManager_.addPane(&btnMod,      fullModMatrix.get());
+    bottomPaneManager_.addPane(&btnBridge,   bridgePanel_.get());
     bottomPaneManager_.addPane(&btnAdv,      advancedPanel.get());
     bottomPaneManager_.addPane(&btnRndMorph, rndMorphPanel_.get());
     bottomPaneManager_.addPane(&btnSpace, timbreSpacePanel_.get(),
@@ -402,7 +407,7 @@ EditorTabComponent::~EditorTabComponent()
     saveSettings();
     midiEngine.removeListener(this);
     // Detach the custom LookAndFeel before it (and the buttons) are destroyed.
-    for (auto* b : { &btnMod, &btnAdv, &btnRndMorph, &btnSpace,
+    for (auto* b : { &btnMod, &btnBridge, &btnAdv, &btnRndMorph, &btnSpace,
                      &btnInit_, &btnMute_, &btnTuneAll_ })
         b->setLookAndFeel(nullptr);
     btnCc.setLookAndFeel(nullptr);

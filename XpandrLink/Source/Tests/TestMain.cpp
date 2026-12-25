@@ -17,6 +17,7 @@
 #include "PatchSysexFileTest.h"
 #include "RoutingAndNamingTest.h"
 #include "VoiceSelectTest.h"
+#include "ModulationBridgeTest.h"
 #include "TimbreSpaceEngineTest.h"
 
 int main()

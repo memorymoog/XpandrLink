@@ -1,5 +1,8 @@
 #pragma once
 #include <JuceHeader.h>
+#include <array>
+#include <memory>
+#include "VfdDropdown.h"
 #include "../Engine/MidiEngine.h"
 #include "ThemeData.h"
 #include "HardwareButtonLookAndFeel.h"
@@ -99,6 +102,26 @@ public:
         };
         addAndMakeVisible(modelBtn_);
 
+        // Which controller each modulation lane sends. Must match the synth's own settings.
+        lanesLabel_.setText("LANES", juce::dontSendNotification);
+        lanesLabel_.setColour(juce::Label::textColourId, theme.textLabel);
+        lanesLabel_.setFont(ThemeData::getVfdFont(11.0f));
+        addAndMakeVisible(lanesLabel_);
+        juce::StringArray names { "Bender", "Pressure" };
+        for (int cc = 0; cc <= 121; ++cc) names.add("CC " + juce::String(cc));
+        for (int s = 0; s < ModulationBridge::numSources; ++s)
+        {
+            const auto src = (ModulationBridge::Source)s;
+            auto& d = laneBoxes_[(size_t)s];
+            d = std::make_unique<VfdDropdown>(ModulationBridge::sourceName(src));
+            d->setItems(names);
+            d->onChange = [this, src](int idx) {
+                midiEngine_.getModulationBridge().setController(src,
+                    idx == 0 ? ModulationBridge::kPitchBend : idx == 1 ? ModulationBridge::kPressure : idx - 2);
+            };
+            addAndMakeVisible(*d);
+        }
+
         refresh();
     }
 
@@ -167,6 +190,13 @@ public:
             statusLabel_.setColour(juce::Label::textColourId, theme.vfdDim);
         }
 
+        for (int s = 0; s < ModulationBridge::numSources; ++s)
+        {
+            const int c = midiEngine_.getModulationBridge().getController((ModulationBridge::Source)s);
+            laneBoxes_[(size_t)s]->setSelectedIndex(c == ModulationBridge::kPitchBend ? 0
+                                                  : c == ModulationBridge::kPressure ? 1 : c + 2);
+        }
+
         modelBtn_.setButtonText(midiEngine_.isSynthTypeMatrix12() ? "MATRIX-12" : "XPANDER");
     }
 
@@ -213,6 +243,12 @@ public:
         modelLabel_.setBounds(modelRow.removeFromLeft(46));
         modelRow.removeFromLeft(4);
         modelBtn_.setBounds(modelRow.removeFromLeft(90));
+
+        right.removeFromTop(2);
+        auto laneRow = right.removeFromTop(40);
+        lanesLabel_.setBounds(laneRow.removeFromLeft(46).withTrimmedTop(14));
+        laneRow.removeFromLeft(4);
+        for (auto& d : laneBoxes_) { d->setBounds(laneRow.removeFromLeft(88)); laneRow.removeFromLeft(4); }
     }
 
 private:
@@ -258,6 +294,8 @@ private:
     // -------------------------------------------------------------------------
     MidiEngine&  midiEngine_;
     juce::StringArray availableInputs_;
+    juce::Label lanesLabel_;
+    std::array<std::unique_ptr<VfdDropdown>, ModulationBridge::numSources> laneBoxes_;
 
     juce::Label          headerLabel_, outputLabel_, idLabel_, statusLabel_, modelLabel_;
     juce::TextButton     refreshBtn_, modelBtn_;

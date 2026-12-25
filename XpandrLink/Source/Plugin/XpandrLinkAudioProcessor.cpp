@@ -38,6 +38,8 @@ XpandrLinkAudioProcessor::XpandrLinkAudioProcessor()
         midiEngine.useDeviceManager (holder->deviceManager);
 #endif
 
+    midiEngine.getModulationBridge().start();
+
 #if JUCE_DEBUG
     juce::UnitTestRunner runner;
     runner.runAllTests();
@@ -62,7 +64,7 @@ XpandrLinkAudioProcessor::~XpandrLinkAudioProcessor()
     // Clear all typeface references before static cleanup runs.
     // CoreTextTypeface destructs via ObjC; if those run during __cxa_finalize
     // after the ObjC runtime tears down, std::terminate() is called.
-    // ThemeData holds a static Typeface::Ptr for the DSEG14 font that is NOT
+    // ThemeData holds a static Typeface::Ptr for the display font that is NOT
     // in the JUCE typeface cache, so it must be cleared explicitly first.
     ThemeData::clearCachedFonts();
     juce::Typeface::clearTypefaceCache();
@@ -114,6 +116,13 @@ void XpandrLinkAudioProcessor::onParameterSentToSynth (int page, int paramCol,
 // sendParameterToSynth because that function uses Timer::callAfterDelay.
 void XpandrLinkAudioProcessor::parameterValueChanged (int parameterIndex, float newValue)
 {
+    // Modulation lanes: a realtime-safe store, whatever tab or patch update is in progress.
+    if (parameterIndex < XpandrLinkParameterBridge::kFirstPatchParam)
+    {
+        midiEngine.getModulationBridge().setTarget (parameterIndex, newValue);
+        return;
+    }
+
     if (midiEngine.isInHardwareUpdateMode())
         return;
 
@@ -229,9 +238,18 @@ void XpandrLinkAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
 
     // All AU parameter values (normalized 0..1 stored as double for precision)
     auto* paramsEl = state.createNewChildElement ("Params");
+    // "p<n>" counts patch parameters only, as it did before the lanes existed.
+    constexpr int first = XpandrLinkParameterBridge::kFirstPatchParam;
     const auto& params = getParameters();
-    for (int i = 0; i < params.size(); ++i)
-        paramsEl->setAttribute ("p" + juce::String (i), (double)params[i]->getValue());
+    for (int i = first; i < params.size(); ++i)
+        paramsEl->setAttribute ("p" + juce::String (i - first), (double)params[i]->getValue());
+
+    auto* lanesEl = state.createNewChildElement ("Lanes");
+    for (int i = 0; i < first; ++i)
+        lanesEl->setAttribute (ModulationBridge::laneId (i), (double)params[i]->getValue());
+    for (int s = 0; s < ModulationBridge::numSources; ++s)
+        lanesEl->setAttribute ("controller_" + ModulationBridge::sourceName ((ModulationBridge::Source)s),
+                               midiEngine.getModulationBridge().getController ((ModulationBridge::Source)s));
 
     juce::AudioProcessor::copyXmlToBinary (state, destData);
 }
@@ -301,15 +319,30 @@ void XpandrLinkAudioProcessor::setStateInformation (const void* data, int sizeIn
         }
     });
 
+    constexpr int first = XpandrLinkParameterBridge::kFirstPatchParam;
+    if (const auto* lanesEl = xml->getChildByName ("Lanes"))
+    {
+        auto& bridge = midiEngine.getModulationBridge();
+        for (int s = 0; s < ModulationBridge::numSources; ++s)
+        {
+            const auto src = (ModulationBridge::Source)s;
+            bridge.setController (src, lanesEl->getIntAttribute (
+                "controller_" + ModulationBridge::sourceName (src), bridge.getController (src)));
+        }
+        for (int i = 0; i < first; ++i)
+            getParameters()[i]->setValueNotifyingHost ((float)lanesEl->getDoubleAttribute (
+                ModulationBridge::laneId (i), ModulationBridge::defaultValue (i)));
+    }
+
     // Restore parameter values — guard the hardware update mode so none of the
     // setValueNotifyingHost calls dispatch SysEx to the synth during restore.
     const auto* paramsEl = xml->getChildByName ("Params");
     if (paramsEl == nullptr) return;
 
     auto& params = getParameters();
-    for (int i = 0; i < params.size(); ++i)
+    for (int i = first; i < params.size(); ++i)
     {
-        juce::String key = "p" + juce::String (i);
+        juce::String key = "p" + juce::String (i - first);
         if (paramsEl->hasAttribute (key))
         {
             float val = (float)paramsEl->getDoubleAttribute (key);
