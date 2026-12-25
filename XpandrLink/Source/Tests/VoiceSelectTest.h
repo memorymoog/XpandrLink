@@ -68,13 +68,14 @@ public:
                 Rig r;
                 expect(r.engine->selectVoice(v));
                 expect(!r.engine->selectVoice(0), "a second select must wait for the first");
-                r.run(600);
-                expectEquals((int)r.mock->sentMessages.size(), 4);
-                if (r.mock->sentMessages.size() != 4) continue;
-                expectEquals(r.sent(0), juce::String("10 02 0d 02 00"));
-                expectEquals(r.sent(1), "10 02 0d " + juce::String(select[v]));
-                expectEquals(r.sent(2), juce::String("10 02 07 63"));
-                expectEquals(r.sent(3), juce::String("10 02 00 00 63"));
+                r.run(750);
+                expectEquals((int)r.mock->sentMessages.size(), 5);
+                if (r.mock->sentMessages.size() != 5) continue;
+                expectEquals(r.sent(0), "10 02 0d " + juce::String(select[v]));   // never MULTI first: COMPARE
+                expectEquals(r.sent(1), juce::String("10 02 0d 02 00"));
+                expectEquals(r.sent(2), "10 02 0d " + juce::String(select[v]));
+                expectEquals(r.sent(3), juce::String("10 02 07 63"));
+                expectEquals(r.sent(4), juce::String("10 02 00 00 63"));
                 expectEquals(r.engine->getReadingVoice(), v);
                 expectEquals(r.engine->getActiveVoice(), -1);
                 r.receiveDump();
@@ -114,7 +115,7 @@ public:
             Rig r;
             r.engine->sendParameterToSynth(0x22, 0, 10);
             r.run(250);
-            r.engine->selectVoice(2); r.run(600); r.receiveDump();
+            r.engine->selectVoice(2); r.run(750); r.receiveDump();
             r.mock->sentMessages.clear();
             r.engine->sendParameterToSynth(0x22, 0, 20);
             r.run(250);
@@ -125,7 +126,7 @@ public:
         beginTest("notes off touches only the selected voice's channel");
         {
             Rig r;
-            r.engine->selectVoice(2); r.run(600); r.receiveDump();
+            r.engine->selectVoice(2); r.run(750); r.receiveDump();
             r.mock->sentMessages.clear();
             r.engine->sendAllNotesOff();
             expectEquals((int)r.mock->sentMessages.size(), 1);
@@ -144,7 +145,7 @@ public:
             expectEquals(r.engine->getReadingVoice(), -1, "waits in case it is a chord");
             r.run(500);
             expectEquals(r.engine->getReadingVoice(), 5);
-            r.run(600);
+            r.run(750);
             r.receiveDump();
             expectEquals(r.engine->getActiveVoice(), 5);
 

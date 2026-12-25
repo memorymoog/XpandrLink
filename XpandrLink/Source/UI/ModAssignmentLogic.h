@@ -15,6 +15,8 @@ public:
     // Name of the bottom pane showing in the editor, or empty. Kept here because this object
     // belongs to the plug-in, not the window, so it survives closing and reopening the window.
     juce::String openPaneName;
+    // Name of MidiEngine::getCurrentMulti(), the multi saved with the DAW project.
+    juce::String currentMultiName;
 
     ModAssignmentLogic() = default;
 

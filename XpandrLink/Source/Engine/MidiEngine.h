@@ -7,6 +7,7 @@
 #include "IMidiBackend.h"
 #include "MidiSendQueue.h"
 #include "ModulationBridge.h"
+#include "../Data/MultiSnapshot.h"
 #include "../Data/OberheimDefs.h"
 
 class MidiEngine : public juce::MidiInputCallback,
@@ -76,6 +77,9 @@ public:
         // The selected voice, or the read in progress, changed (see selectVoice). May be
         // called on the MIDI thread. readFailed: the synth never answered the dump request.
         virtual void onVoiceStateChanged(bool /*readFailed*/) {}
+        // A whole-multi read or load moved on, finished, or (non-empty error) failed.
+        // Always on the message thread.
+        virtual void onMultiStateChanged(bool /*finished*/, const juce::String& /*error*/) {}
 
     private:
         friend class MidiEngine;
@@ -202,17 +206,30 @@ public:
 
     // ---- Voices within a multi (0-5) ------------------------------------------------
     // Select one voice EXCLUSIVELY and read its live edit buffer into the editor:
-    //   MULTI button (clears any selection) -> voice button -> STORE to the scratchpad ->
-    //   request the scratchpad.
+    //   voice button -> MULTI button (clears any selection) -> voice button -> STORE to the
+    //   scratchpad -> request the scratchpad.
     // Without the MULTI press the voice is ADDED to the selection and later edits or patch
-    // loads hit both voices. The store is what makes unsaved edits readable: a dump request
+    // loads hit both voices. The voice press before it matters too: MULTI pressed while the
+    // multi itself is selected is the COMPARE button and swaps in the stored version. The store is what makes unsaved edits readable: a dump request
     // alone only ever returns stored memory. Verified on an Xpander, December 2026.
     // Returns false if there is no MIDI output or a read is already running.
     bool selectVoice(int voice);
     int  getActiveVoice() const  { return activeVoice_; }    // -1 = none
     int  getReadingVoice() const { return readingVoice_; }   // -1 = idle
-    bool isVoiceMode() const     { return activeVoice_ >= 0 || readingVoice_ >= 0; }
+    bool isVoiceMode() const     { return activeVoice_ >= 0 || readingVoice_ >= 0 || multiOp_ != MultiOp::idle; }
     void setVoiceReadTimeoutForTest(int ms) { voiceReadTimeoutMs_ = ms; }
+
+    // ---- Whole multis ---------------------------------------------------------------
+    // Both take several seconds and report through onMultiStateChanged. They use single
+    // patch 99 and multi patch 99 as scratch space. Return an error, or empty if started.
+    enum class MultiOp { idle, reading, loading };
+    juce::String readMulti();                        // live settings + six live edit buffers
+    juce::String loadMulti(const MultiSnapshot& s);  // replaces all six voices
+    MultiOp getMultiOp() const   { return multiOp_; }
+    int     getMultiStep() const { return multiStep_; }      // 0 = settings, 1-6 = voice
+    // The multi last read or loaded. Saved with the DAW project.
+    MultiSnapshot getCurrentMulti() const { const juce::ScopedLock sl(listenerLock); return currentMulti_; }
+    void setCurrentMulti(const MultiSnapshot& s) { const juce::ScopedLock sl(listenerLock); currentMulti_ = s; }
 
     // Send an all-notes-off message to the synth output immediately (bypasses the queue).
     // With a voice selected only that voice's channel is silenced (voice N on channel N).
@@ -351,6 +368,14 @@ private:
     void handleProgrammerMode (const uint8_t* data,               juce::String& logMsg);
     void updateVoiceState(juce::uint32 now);
     void notifyVoiceState(bool readFailed);
+    void pressButton(int mask, int gapMs = Oberheim::kVoiceSelectGapMs);   // cmd 0x0D
+    void enqueueExclusiveVoice(int voice);
+    void enqueueMultiSelected();
+    void beginMultiReadStep(int step);
+    void updateMultiState(juce::uint32 now);
+    void finishMultiOp(const juce::String& error);
+    void notifyMultiState(bool finished, const juce::String& error);
+    bool captureForMultiRead(const uint8_t* data, int len);
     void syncMidiInputCallbacks();
     void syncMidiOutputFromDeviceManager();
     juce::AudioDeviceManager& activeManager();
@@ -459,6 +484,15 @@ private:
     std::atomic<bool> followPanel_  { false };   // synth known to be in Multi mode
     std::atomic<int>  panelVoice_   { -1 };      // front-panel press waiting out its debounce
     std::atomic<juce::uint32> panelVoiceTime_ { 0 };
+    // Whole-multi transfer. Driven by the timer (message thread); the MIDI thread only drops
+    // the awaited dump into multiRx_ (under listenerLock).
+    std::atomic<MultiOp> multiOp_   { MultiOp::idle };
+    std::atomic<int>     multiStep_ { 0 };
+    std::vector<uint8_t> multiRx_;
+    MultiSnapshot        multiWork_, currentMulti_;
+    juce::uint32         multiStepStart_ = 0;
+    int                  voiceBeforeMulti_ = -1;
+
     juce::uint32 voiceReadStart_ = 0;            // message thread only
     int voiceReadTimeoutMs_ = Oberheim::kVoiceReadTimeoutMs;
 

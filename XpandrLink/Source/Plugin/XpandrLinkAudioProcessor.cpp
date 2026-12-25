@@ -246,6 +246,9 @@ void XpandrLinkAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
 
     state.setAttribute ("openPane", modAssignmentLogic.openPaneName);
 
+    if (const auto multi = midiEngine.getCurrentMulti(); multi.isValid())
+        state.addChildElement (multi.toXml (modAssignmentLogic.currentMultiName).release());
+
     auto* lanesEl = state.createNewChildElement ("Lanes");
     for (int i = 0; i < first; ++i)
         lanesEl->setAttribute (ModulationBridge::laneId (i), (double)params[i]->getValue());
@@ -284,6 +287,11 @@ void XpandrLinkAudioProcessor::setStateInformation (const void* data, int sizeIn
     }
 
     modAssignmentLogic.openPaneName = xml->getStringAttribute ("openPane");
+
+    // Never sent to the synth automatically: SEND in the MULTI pane does that.
+    if (MultiSnapshot multi; MultiSnapshot::fromXml (xml->getChildByName ("XpanderMulti"), multi,
+                                                     modAssignmentLogic.currentMultiName))
+        midiEngine.setCurrentMulti (multi);
 
     juce::WeakReference<MidiEngine> weakEngine (&midiEngine);
     juce::MessageManager::callAsync ([weakEngine, inputName, outputName, patchB64, voiceMode]

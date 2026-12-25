@@ -19,6 +19,7 @@
 #include "../UI/CcMapPanel.h"
 #include "../UI/MidiSettingsPanel.h"
 #include "../UI/ModulationBridgePanel.h"
+#include "../UI/MultiPanel.h"
 #include "../UI/HardwareButtonLookAndFeel.h"
 #include "../UI/TitleBarComponent.h"
 #include "../UI/BottomPaneManager.h"
@@ -43,6 +44,7 @@ public:
     void onModulationEditFromHardware(const MidiEngine::ModEdit& edit) override;
     void onPatchSentToSynth(int programNumber) override;
     void onVoiceStateChanged(bool readFailed) override;
+    void onMultiStateChanged(bool finished, const juce::String& error) override;
 
     std::vector<uint8_t> buildCurrentPatchSysex() const;
 
@@ -113,10 +115,11 @@ private:
     std::unique_ptr<CcMapPanel>          ccMapPanel_;
     std::unique_ptr<MidiSettingsPanel>   midiSettingsPanel_;
     std::unique_ptr<ModulationBridgePanel> bridgePanel_;
+    std::unique_ptr<MultiPanel> multiPanel_;
     std::unique_ptr<class TimbreSpacePanel> timbreSpacePanel_;
 
     // Bottom pane toggle buttons (nav bar)
-    juce::TextButton btnMod{"Mod"}, btnBridge{"BRIDGE"}, btnAdv{"PAGE2"}, btnRndMorph{"RND/MORPH"}, btnSpace{"SPACE"}, btnCc{"CC"}, btnMidi{"MIDI"};
+    juce::TextButton btnMod{"Mod"}, btnBridge{"BRIDGE"}, btnMulti{"MULTI"}, btnAdv{"PAGE2"}, btnRndMorph{"RND/MORPH"}, btnSpace{"SPACE"}, btnCc{"CC"}, btnMidi{"MIDI"};
     juce::TextButton btnInit_{"INIT PATCH"}, btnMute_{"MUTE"}, btnTuneAll_{"TUNE ALL"};
     BottomPaneManager bottomPaneManager_;
 
@@ -135,6 +138,7 @@ private:
     };
     BusyOverlay busyOverlay_;
     void selectVoiceTab(int voice);
+    void updateBusyOverlay();
 
     juce::TextEditor logEditor;
     juce::StringArray lastLogLines;   // ring buffer — capped at kLogCap entries

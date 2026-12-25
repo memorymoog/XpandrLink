@@ -143,6 +143,8 @@ EditorTabComponent::EditorTabComponent(MidiEngine& e, ModAssignmentLogic& modLog
 
     bridgePanel_.reset(new ModulationBridgePanel(midiEngine.getModulationBridge()));
     addChildComponent(bridgePanel_.get());
+    multiPanel_.reset(new MultiPanel(midiEngine, modAssignmentLogic));
+    addChildComponent(multiPanel_.get());
 
     // Styling only — BottomPaneManager (addPane/addAction) owns each button's onClick.
     auto styleNavBtn = [&](juce::TextButton& btn) {
@@ -151,6 +153,7 @@ EditorTabComponent::EditorTabComponent(MidiEngine& e, ModAssignmentLogic& modLog
         btn.setLookAndFeel(&hwButtonLF_);
     };
     styleNavBtn(btnMod);
+    styleNavBtn(btnMulti);
     styleNavBtn(btnBridge);
     styleNavBtn(btnAdv);
     styleNavBtn(btnRndMorph);
@@ -170,6 +173,7 @@ EditorTabComponent::EditorTabComponent(MidiEngine& e, ModAssignmentLogic& modLog
         resized();
     };
     bottomPaneManager_.addPane(&btnMod,      fullModMatrix.get());
+    bottomPaneManager_.addPane(&btnMulti,    multiPanel_.get(), [this] { multiPanel_->refresh(); });
     bottomPaneManager_.addPane(&btnBridge,   bridgePanel_.get());
     bottomPaneManager_.addPane(&btnAdv,      advancedPanel.get());
     bottomPaneManager_.addPane(&btnRndMorph, rndMorphPanel_.get());
@@ -418,7 +422,7 @@ EditorTabComponent::~EditorTabComponent()
     saveSettings();
     midiEngine.removeListener(this);
     // Detach the custom LookAndFeel before it (and the buttons) are destroyed.
-    for (auto* b : { &btnMod, &btnBridge, &btnAdv, &btnRndMorph, &btnSpace,
+    for (auto* b : { &btnMod, &btnMulti, &btnBridge, &btnAdv, &btnRndMorph, &btnSpace,
                      &btnInit_, &btnMute_, &btnTuneAll_ })
         b->setLookAndFeel(nullptr);
     btnCc.setLookAndFeel(nullptr);
@@ -1208,17 +1212,41 @@ void EditorTabComponent::selectVoiceTab(int voice)
     midiEngine.selectVoice(voice);
 }
 
+void EditorTabComponent::updateBusyOverlay()
+{
+    using Op = MidiEngine::MultiOp;
+    const auto op      = midiEngine.getMultiOp();
+    const int  step    = midiEngine.getMultiStep();
+    const int  reading = midiEngine.getReadingVoice();
+    titleBar_->setActiveVoice(op != Op::idle ? step - 1 : reading >= 0 ? reading : midiEngine.getActiveVoice());
+
+    if (op != Op::idle)
+        busyOverlay_.text = juce::String(op == Op::reading ? "READING MULTI" : "LOADING MULTI")
+                          + (step == 0 ? juce::String() : "  -  VOICE " + juce::String(step) + " OF 6");
+    else
+        busyOverlay_.text = "READING VOICE " + juce::String(reading + 1);
+
+    const bool busy = op != Op::idle || reading >= 0;
+    busyOverlay_.setVisible(busy);
+    if (busy) { busyOverlay_.toFront(false); busyOverlay_.repaint(); }
+}
+
+void EditorTabComponent::onMultiStateChanged(bool finished, const juce::String& error)
+{
+    juce::Component::SafePointer<EditorTabComponent> safeThis(this);
+    juce::MessageManager::callAsync([safeThis, finished, error] {
+        if (safeThis == nullptr) return;
+        safeThis->updateBusyOverlay();
+        if (finished) safeThis->multiPanel_->multiFinished(error);
+    });
+}
+
 void EditorTabComponent::onVoiceStateChanged(bool readFailed)
 {
     juce::Component::SafePointer<EditorTabComponent> safeThis(this);
     juce::MessageManager::callAsync([safeThis, readFailed] {
         if (safeThis == nullptr) return;
-        const int reading = safeThis->midiEngine.getReadingVoice();
-        const int active  = safeThis->midiEngine.getActiveVoice();
-        safeThis->titleBar_->setActiveVoice(reading >= 0 ? reading : active);
-        safeThis->busyOverlay_.text = "READING VOICE " + juce::String(reading + 1);
-        safeThis->busyOverlay_.setVisible(reading >= 0);
-        if (reading >= 0) safeThis->busyOverlay_.toFront(false);
+        safeThis->updateBusyOverlay();
         if (readFailed)
             juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
                 "The synth didn't answer",

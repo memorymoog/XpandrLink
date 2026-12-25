@@ -18,6 +18,7 @@
 #include "RoutingAndNamingTest.h"
 #include "VoiceSelectTest.h"
 #include "ModulationBridgeTest.h"
+#include "MultiTransferTest.h"
 #include "TimbreSpaceEngineTest.h"
 
 int main()
