@@ -79,7 +79,8 @@ public:
         virtual void onVoiceStateChanged(bool /*readFailed*/) {}
         // A whole-multi read or load moved on, finished, or (non-empty error) failed.
         // Always on the message thread.
-        // Volume, pan or transpose moved on the front panel. May arrive on the MIDI thread.
+        // The current multi changed: a front-panel volume, pan or transpose move, or another
+        // patch in one of its voices. May arrive on the MIDI thread.
         virtual void onMultiSettingsChanged() {}
         virtual void onMultiStateChanged(bool /*finished*/, const juce::String& /*error*/) {}
 
@@ -381,6 +382,7 @@ private:
     void beginMultiReadStep(int step);
     void updateMultiEdit(juce::uint32 now);
     void sendPendingMultiEdits();
+    void updateMultiVoice(int voice, const std::vector<uint8_t>& sysex399);
     void leaveMultiEdit(bool returnToVoice = true);
     void updateMultiState(juce::uint32 now);
     void finishMultiOp(const juce::String& error);

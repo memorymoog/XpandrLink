@@ -935,6 +935,7 @@ void MidiEngine::handlePatchDump(const uint8_t* data, int len, juce::String& log
         lastPatchSysexCache.push_back(0xF7);
         lastDecodedPatchCache = raw;
         for (auto* l : listeners) l->onPatchReceived(raw, (int)data[4]);
+        if (voiceArrived) updateMultiVoice(activeVoice_, lastPatchSysexCache);
         if (voiceArrived)
             for (auto* l : listeners) l->onVoiceStateChanged(false);
         logMsg += " -> PATCH OK (prog=" + juce::String((int)data[4]) + ")";
@@ -1121,6 +1122,15 @@ void MidiEngine::requestPatchDump(int programNumber)
     for (auto* l : listeners) l->onStatusUpdate(logMsg);
 }
 
+// Keep the current multi's copy of a voice in step with what was loaded into it or read back.
+void MidiEngine::updateMultiVoice(int voice, const std::vector<uint8_t>& sysex399)
+{
+    if (!multiLive_ || voice < 0 || voice >= MultiSnapshot::kNumVoices || sysex399.size() != 399) return;
+    const juce::ScopedLock sl(listenerLock);
+    currentMulti_.voices[(size_t)voice] = sysex399;
+    for (auto* l : listeners) l->onMultiSettingsChanged();
+}
+
 void MidiEngine::sendPatchToSynth()
 {
     leaveMultiEdit();
@@ -1132,6 +1142,18 @@ void MidiEngine::sendPatchToSynth()
         cache = lastPatchSysexCache;
     }
     if (cache.size() != 399) return;
+
+    if (multiLive_ && multiOp_ == MultiOp::idle && readingVoice_ < 0)
+    {
+        if (activeVoice_ < 0)
+        {
+            // With the multi selected, the program change would recall multi 99 instead.
+            notifyMultiState(true, "Choose a voice (1-6) at the top first, then load the patch into it.\n\n"
+                                   "Nothing was sent to the synth.");
+            return;
+        }
+        updateMultiVoice(activeVoice_, cache);
+    }
 
     // Update device-ID byte (index 2) to match the currently selected sysexID
     // before sending, in case the cache was loaded from a file with a different ID.

@@ -244,6 +244,40 @@ public:
             expectEquals(r.synth->compares, 0);
         }
 
+        beginTest("loading a patch into a voice updates that voice of the multi");
+        {
+            Rig r; Watcher w; r.engine->addListener(&w);
+            r.engine->loadMulti(saved); expect(r.runUntilIdle());
+            expect(r.engine->getCurrentMulti().sameAs(saved), "a fresh load counts as saved");
+            r.engine->selectVoice(2);   expect(r.runUntilIdle());
+            expect(r.engine->getCurrentMulti().sameAs(saved), "so does just looking at a voice");
+
+            const auto patch = makePatch("NEWBASS", 77);
+            r.engine->setCachedPatch(patch);
+            r.engine->sendPatchToSynth();
+            r.runFor(400);
+            auto m = r.engine->getCurrentMulti();
+            expectEquals(m.voiceName(2), juce::String("NEWBASS"));
+            expectEquals(m.voiceName(1), juce::String("LIVE2"));
+            expect(!m.sameAs(saved));
+            expect(sameSound(r.synth->liveVoices[2], patch));
+
+            // Edited on the synth, then read back by picking the voice again.
+            r.synth->liveVoices[2] = makePatch("TWEAKED", 78);
+            r.engine->selectVoice(2); expect(r.runUntilIdle());
+            expectEquals(r.engine->getCurrentMulti().voiceName(2), juce::String("TWEAKED"));
+
+            // The multi itself selected on the panel: a patch load must not recall multi 99.
+            const uint8_t multiButton[] = { 0x10, 0x02, 0x0D, 0x02, 0x00 };
+            r.engine->processIncomingMessageForTest(nullptr, juce::MidiMessage::createSysExMessage(multiButton, 5));
+            r.synth->selected.clear();
+            const auto sent = r.synth->sentMessages.size();
+            r.engine->sendPatchToSynth();
+            r.runFor(400);
+            expect(w.error.contains("Choose a voice"));
+            expectEquals((int)(r.synth->sentMessages.size() - sent), 0);
+        }
+
         beginTest("front-panel volume, pan and transpose changes are followed");
         {
             Rig r;

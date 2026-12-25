@@ -32,6 +32,16 @@ struct MultiSnapshot
         return true;
     }
 
+    // Same settings and sounds. The device id and slot number inside a dump don't matter.
+    bool sameAs(const MultiSnapshot& o) const
+    {
+        if (settings != o.settings) return false;
+        for (size_t v = 0; v < voices.size(); ++v)
+            if (voices[v].size() != o.voices[v].size() || voices[v].size() < 6
+                || !std::equal(voices[v].begin() + 6, voices[v].end(), o.voices[v].begin() + 6)) return false;
+        return true;
+    }
+
     // The settings that can be edited live. Each has its own page on the synth, where knob N
     // is voice N (verified on hardware).
     enum Setting { Transpose, Volume, Pan, kNumEditable };

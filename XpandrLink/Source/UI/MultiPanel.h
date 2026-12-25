@@ -204,7 +204,7 @@ private:
         if (!multi.isValid()) return "Nothing read from the synth yet";
         const auto name = state_.currentMultiName.isEmpty() ? juce::String("Unnamed") : state_.currentMultiName;
         if (!engine_.isMultiLive()) return name + "   -   SEND TO SYNTH to play and edit";
-        const bool edited = shown_.isValid() && shown_.settings != multi.settings;
+        const bool edited = shown_.isValid() && !shown_.sameAs(multi);
         return name + "   -   on the synth" + (edited ? ", not saved" : "");
     }
     static juce::String signedText(int n) { return (n > 0 ? "+" : "") + juce::String(n); }
