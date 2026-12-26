@@ -80,6 +80,9 @@ private:
     std::unique_ptr<PatchBrowserPanel> patchBrowserPanel_;
     void ensurePatchBrowserPanel();   // lazily constructs + wires patchBrowserPanel_ if it doesn't exist yet
     void openOrClosePatchBrowser();
+    void showPatchBrowser();
+    void choosePatchForVoice(int voice);   // select it, then open the browser
+    int  browserForVoice_ = -1;            // waiting for this voice to be selected
     void openMorphBBrowser();
     void openTimbreSpace();   // snapshot baseline + rebuild the space from the library view
     void rebuildTimbreSpacePatches();   // rebuild patch set only (Refresh) — leaves Undo baseline alone

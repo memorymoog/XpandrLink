@@ -52,7 +52,7 @@ EditorTabComponent::EditorTabComponent(MidiEngine& e, ModAssignmentLogic& modLog
         if (cur < total) programSelector.setSelectedId(cur + 1, juce::sendNotification);
     };
     titleBar_->onLibraryClicked    = [this] { openOrClosePatchBrowser(); };
-    titleBar_->onVoiceClicked      = [this](int v) { selectVoiceTab(v); };
+    titleBar_->onVoiceClicked      = [this](int v) { browserForVoice_ = -1; selectVoiceTab(v); };
     titleBar_->setActiveVoice(midiEngine.getActiveVoice());
     titleBar_->onPatchNumberEdited = [this](int n) { loadPatchFromHardware(n); };
 
@@ -145,6 +145,7 @@ EditorTabComponent::EditorTabComponent(MidiEngine& e, ModAssignmentLogic& modLog
     addChildComponent(bridgePanel_.get());
     multiPanel_.reset(new MultiPanel(midiEngine, modAssignmentLogic));
     addChildComponent(multiPanel_.get());
+    multiPanel_->onPatchClicked = [this](int v) { choosePatchForVoice(v); };
 
     // Styling only — BottomPaneManager (addPane/addAction) owns each button's onClick.
     auto styleNavBtn = [&](juce::TextButton& btn) {
@@ -536,10 +537,21 @@ void EditorTabComponent::ensurePatchBrowserPanel()
 
 void EditorTabComponent::openOrClosePatchBrowser()
 {
-    ensurePatchBrowserPanel();
+    if (patchBrowserPanel_ && patchBrowserPanel_->isVisible()) patchBrowserPanel_->setVisible(false);
+    else                                                       showPatchBrowser();
+}
 
-    bool show = !patchBrowserPanel_->isVisible();
-    if (show)
+void EditorTabComponent::choosePatchForVoice(int voice)
+{
+    if (midiEngine.isMultiLive() && midiEngine.getActiveVoice() == voice) { showPatchBrowser(); return; }
+    browserForVoice_ = voice;
+    selectVoiceTab(voice);
+}
+
+void EditorTabComponent::showPatchBrowser()
+{
+    ensurePatchBrowserPanel();
+    if (!patchBrowserPanel_->isVisible())
     {
         const int pw = 540, ph = 540;
         auto nameR = titleBar_->getVfdNameBounds();
@@ -552,7 +564,8 @@ void EditorTabComponent::openOrClosePatchBrowser()
         patchBrowserPanel_->toFront(false);
         patchBrowserPanel_->refresh();
     }
-    patchBrowserPanel_->setVisible(show);
+    patchBrowserPanel_->setVisible(true);
+    patchBrowserPanel_->toFront(false);
 }
 
 void EditorTabComponent::openMorphBBrowser()
@@ -1268,7 +1281,8 @@ void EditorTabComponent::selectVoiceTab(int voice)
             + ".\n\nSend it to the synth, or keep what's on the synth now and use that in the project instead?",
         "Send Project's Multi", "Keep the Synth's", "Cancel", this,
         juce::ModalCallbackFunction::create([safeThis, voice](int result) {
-            if (safeThis == nullptr || result == 0) return;
+            if (safeThis == nullptr) return;
+            if (result == 0) { safeThis->browserForVoice_ = -1; return; }
             auto& engine = safeThis->midiEngine;
             if (result == 1) engine.loadMulti(engine.getCurrentMulti(), voice);
             else
@@ -1322,6 +1336,13 @@ void EditorTabComponent::onVoiceStateChanged(bool readFailed)
     juce::MessageManager::callAsync([safeThis, readFailed] {
         if (safeThis == nullptr) return;
         safeThis->updateBusyOverlay();
+        safeThis->multiPanel_->updateView();
+        if (readFailed) safeThis->browserForVoice_ = -1;
+        else if (const int v = safeThis->browserForVoice_; v >= 0 && safeThis->midiEngine.getActiveVoice() == v)
+        {
+            safeThis->browserForVoice_ = -1;
+            safeThis->showPatchBrowser();
+        }
         if (readFailed)
             juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
                 "The synth didn't answer",

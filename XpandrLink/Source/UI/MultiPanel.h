@@ -46,6 +46,8 @@ public:
         for (auto* b : { &load_, &saveAs_, &save_, &rename_, &delete_, &read_, &send_ }) b->setLookAndFeel(nullptr);
     }
 
+    std::function<void(int voice)> onPatchClicked;   // choose another patch for this voice
+
     void refresh()
     {
         const auto keep = selectedName();
@@ -121,15 +123,38 @@ public:
         for (int v = 0; v < MultiSnapshot::kNumVoices; ++v)
         {
             row = t.removeFromTop(18);
-            if (v % 2 == 0) { g.setColour(theme.vfdBackground.withAlpha(0.6f)); g.fillRect(row); }
+            const bool active = current && v == engine_.getActiveVoice();
+            if (active) { g.setColour(theme.headerBand.withAlpha(0.45f)); g.fillRect(row); }
+            else if (v % 2 == 0) { g.setColour(theme.vfdBackground.withAlpha(0.6f)); g.fillRect(row); }
             const int tr = multi.transpose(v);
             const juce::String cells[] = { juce::String(v + 1), multi.voiceName(v), multi.source(v),
                                            juce::String(multi.volume(v)), multi.pan(v), signedText(tr) };
+            if (current)     // a drop-down, like the patch name at the top
+            {
+                const auto cell = patchCell(v);
+                g.setColour(theme.vfdBackground);
+                g.fillRect(cell);
+                g.setColour(v == hoverVoice_ ? theme.textLabel : theme.vfdBorder);
+                g.drawRect(cell);
+                const auto c = cell.toFloat().removeFromRight(14.0f).withSizeKeepingCentre(7.0f, 4.0f);
+                juce::Path arrow;
+                arrow.addTriangle(c.getTopLeft(), c.getTopRight(), { c.getCentreX(), c.getBottom() });
+                g.setColour(theme.textLabel);
+                g.fillPath(arrow);
+            }
             g.setColour(theme.textValue);
             for (int c = 0; c < (isEditable() ? 3 : 6); ++c)
-                g.drawText(cells[c], row.removeFromLeft(w[c]).withTrimmedLeft(c == 0 ? 4 : 0),
+                g.drawText(cells[c], row.removeFromLeft(w[c]).withTrimmedLeft(c < 2 ? 4 : 0),
                            juce::Justification::centredLeft);
         }
+    }
+
+    void mouseMove(const juce::MouseEvent& e) override { setHover(patchVoiceAt(e.getPosition())); }
+    void mouseExit(const juce::MouseEvent&) override   { setHover(-1); }
+    void mouseUp(const juce::MouseEvent& e) override
+    {
+        const int v = patchVoiceAt(e.getPosition());
+        if (v >= 0 && v == patchVoiceAt(e.getMouseDownPosition()) && onPatchClicked) onPatchClicked(v);
     }
 
     void resized() override
@@ -193,6 +218,25 @@ private:
         if (i >= 0) { list_.selectRow(i); selectedRowsChanged(i); }
         else        { list_.deselectAllRows(); shown_ = {}; }
     }
+    juce::Rectangle<int> patchCell(int v) const
+    {
+        return { tableArea_.getX() + kColumns[0], tableArea_.getY() + 34 + 18 * v, kColumns[1] - 8, 17 };
+    }
+    int patchVoiceAt(juce::Point<int> p) const
+    {
+        if (showsCurrent() && engine_.getCurrentMulti().isValid())
+            for (int v = 0; v < MultiSnapshot::kNumVoices; ++v)
+                if (patchCell(v).contains(p)) return v;
+        return -1;
+    }
+    void setHover(int v)
+    {
+        if (v == hoverVoice_) return;
+        hoverVoice_ = v;
+        setMouseCursor(v >= 0 ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
+        repaint();
+    }
+
     // The table shows the current multi (what the synth plays, or what the project stores),
     // unless a different one is picked in the list to look at.
     bool showsCurrent() const
@@ -268,7 +312,8 @@ private:
             select(name);
         };
         saveAnyway_ = name.isNotEmpty() && engine_.isMultiLive();
-        start(engine_.readMulti(saveAnyway_));
+        // With only the multi selected, finish on voice 1 so the name at the top has a voice to show.
+        start(engine_.readMulti(saveAnyway_, engine_.getActiveVoice() < 0 ? 0 : -1));
     }
     void saveOver()
     {
@@ -361,6 +406,7 @@ private:
     MultiSnapshot shown_;
     std::function<void()> onReadDone_;
     bool saveAnyway_ = false;
+    int  hoverVoice_ = -1;
     static constexpr int kColumns[] = { 50, 130, 60, 76, 76, 84 };
     std::array<std::array<juce::Slider, MultiSnapshot::kNumVoices>, MultiSnapshot::kNumEditable> cells_;
     juce::Rectangle<int> tableArea_, projectArea_;

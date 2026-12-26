@@ -41,6 +41,13 @@ public:
             if (auto* k = findKnob(*child, paramID)) return k;
         return nullptr;
     }
+    template <typename T> static T* findChild(juce::Component& c)
+    {
+        if (auto* t = dynamic_cast<T*>(&c)) return t;
+        for (auto* child : c.getChildren())
+            if (auto* t = findChild<T>(*child)) return t;
+        return nullptr;
+    }
     static uint8_t raw(const Bytes& sysex, int i)
     {
         return sysex.size() == 399 ? (uint8_t)(sysex[(size_t)(6 + 2 * i)] | (sysex[(size_t)(7 + 2 * i)] << 7)) : 255;
@@ -140,6 +147,41 @@ public:
             r.engine->loadMulti(r.engine->getCurrentMulti());   // SEND TO SYNTH
             expect(pumpUntilIdle(r));
             expectEdits(r.synth->liveVoices[2], "synth after SEND");
+        }
+
+        beginTest("picking a patch in the MULTI pane selects its voice, and names stay in step");
+        {
+            Rig r; ModAssignmentLogic logic;
+            EditorTabComponent ed(*r.engine, logic);
+            ed.setSize(1280, 800);
+            r.engine->setMidiOutput("Fake Xpander");
+            r.engine->readMulti(false, 0); expect(pumpUntilIdle(r));
+            auto* pane    = findChild<MultiPanel>(ed);
+            auto* title   = findChild<TitleBarComponent>(ed);
+            expect(pane != nullptr && title != nullptr);
+            pane->onPatchClicked(3); expect(pumpUntilIdle(r)); pump(100);
+            expectEquals(r.engine->getActiveVoice(), 3);
+            auto* browser = findChild<PatchBrowserPanel>(ed);
+            expect(browser != nullptr && browser->isVisible());
+            expectEquals(title->getPatchName(), juce::String("LIVE4"));
+
+            const auto patch = MultiTransferTest::makePatch("NEWBASS", 9);
+            r.engine->loadPatchFromMemory(patch.data(), patch.size());
+            r.engine->sendPatchToSynth();
+            pump(400);
+            expectEquals(title->getPatchName(), juce::String("NEWBASS"));
+            expectEquals(r.engine->getCurrentMulti().voiceName(3), juce::String("NEWBASS"));
+
+            browser->onPatchRenamed("RENAMED");          // Save As or Rename in the browser
+            pump(300);
+            expectEquals(title->getPatchName(), juce::String("RENAMED"));
+            expectEquals(r.engine->getCurrentMulti().voiceName(3), juce::String("RENAMED"));
+
+            pane->onPatchClicked(0); expect(pumpUntilIdle(r)); pump(100);
+            expect(browser->isVisible(), "stays open for the next voice");
+            expectEquals(title->getPatchName(), juce::String("LIVE1"));
+            r.engine->selectVoice(3); expect(pumpUntilIdle(r)); pump(100);
+            expectEquals(title->getPatchName(), juce::String("RENAMED"));
         }
 
         beginTest("the same patch in all six voices is saved in all six");

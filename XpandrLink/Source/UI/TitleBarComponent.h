@@ -35,6 +35,7 @@ public:
 
     // Setters — parent pushes state in
     void setPatchName(const juce::String& name);
+    juce::String getPatchName() const { return patchNameLabel.getText(); }
     void setProgramNumber(int n);
     void setActiveVoice(int voice);    // 0-5, or -1 for none
     void flashMidiLed(bool isInput);   // thread-safe; may be called from MIDI thread
