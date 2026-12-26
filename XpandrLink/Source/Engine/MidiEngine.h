@@ -184,6 +184,16 @@ public:
     // Call this just before saving so the file reflects the current parameter state.
     void setCachedPatch(const std::vector<uint8_t>& sysex399);
 
+    // ---- Edits -----------------------------------------------------------------------
+    // The cached patch (and, with a voice of a live multi selected, that voice of the multi)
+    // follows every edit made in the editor window. The generation identifies the patch the
+    // window is showing, so a patch that arrived meanwhile is never overwritten by an edit
+    // of the previous one.
+    int  getPatchGeneration() const { return patchGeneration_; }
+    bool setEditedPatch(const std::vector<uint8_t>& sysex399, int generation);
+    std::function<void()> onFlushEdits;                 // set by the open editor window
+    void flushEdits() { if (onFlushEdits) onFlushEdits(); }   // message thread
+
     // Return a copy of the cached 399-byte SysEx, or empty if no patch has been cached.
     std::vector<uint8_t> getCachedPatch() const { return lastPatchSysexCache; }
 
@@ -226,8 +236,11 @@ public:
     // Both take several seconds and report through onMultiStateChanged. They use single
     // patch 99 and multi patch 99 as scratch space. Return an error, or empty if started.
     enum class MultiOp { idle, reading, loading };
-    juce::String readMulti();                        // live settings + six live edit buffers
-    juce::String loadMulti(const MultiSnapshot& s);  // replaces all six voices
+    // readMulti: live settings + six live edit buffers. settingsOnly takes just what the plugin
+    // can't follow (zones, inputs, detune...) and keeps the sounds, volume, pan and transpose
+    // it already holds. voiceAfter (0-5) is selected when done; -1 restores the selection.
+    juce::String readMulti(bool settingsOnly = false, int voiceAfter = -1);
+    juce::String loadMulti(const MultiSnapshot& s, int voiceAfter = 0);  // replaces all six voices
     // True once getCurrentMulti() is known to be what the synth is playing.
     bool isMultiLive() const { return multiLive_; }
     // Edit one voice's volume, pan or transpose on the synth. These pages belong to the multi,
@@ -382,6 +395,7 @@ private:
     void beginMultiReadStep(int step);
     void updateMultiEdit(juce::uint32 now);
     void sendPendingMultiEdits();
+    void keepPluginName(int voice, std::vector<uint8_t>& body) const;
     void updateMultiVoice(int voice, const std::vector<uint8_t>& sysex399);
     void leaveMultiEdit(bool returnToVoice = true);
     void updateMultiState(juce::uint32 now);
@@ -511,7 +525,9 @@ private:
     std::vector<uint8_t> multiRx_;
     MultiSnapshot        multiWork_, currentMulti_;
     juce::uint32         multiStepStart_ = 0;
-    int                  voiceBeforeMulti_ = -1;
+    int                  voiceBeforeMulti_ = -1, voiceAfterMulti_ = -1;
+    bool                 multiSettingsOnly_ = false;
+    std::atomic<int>     patchGeneration_ { 0 };
 
     juce::uint32 voiceReadStart_ = 0;            // message thread only
     int voiceReadTimeoutMs_ = Oberheim::kVoiceReadTimeoutMs;

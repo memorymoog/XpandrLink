@@ -246,6 +246,8 @@ EditorTabComponent::EditorTabComponent(MidiEngine& e, ModAssignmentLogic& modLog
     // If a patch was already loaded in this session, populate the UI immediately
     // (covers the case of closing and reopening the plugin editor window).
     midiEngine.broadcastCachedPatch();
+    midiEngine.onFlushEdits = [this] { syncEdits(); };
+    startTimer(100);
 
     loadSettings();
 
@@ -419,6 +421,9 @@ void EditorTabComponent::createRouting(int srcIdx, int destIdx, int amount)
 
 EditorTabComponent::~EditorTabComponent()
 {
+    stopTimer();
+    syncEdits();
+    midiEngine.onFlushEdits = nullptr;
     saveSettings();
     midiEngine.removeListener(this);
     // Detach the custom LookAndFeel before it (and the buttons) are destroyed.
@@ -522,7 +527,7 @@ void EditorTabComponent::ensurePatchBrowserPanel()
 
     patchBrowserPanel_->getCurrentSysex = [this]() -> std::vector<uint8_t> {
         auto sysex = buildCurrentPatchSysex();
-        midiEngine.setCachedPatch(sysex);
+        syncEdits();
         return sysex;
     };
 
@@ -964,7 +969,36 @@ std::array<uint8_t,60> EditorTabComponent::currentModBytes() const
 
 std::vector<uint8_t> EditorTabComponent::buildCurrentPatchSysex() const
 {
-    return patchOrchestrator_.buildCurrentPatchSysex();
+    auto now = patchOrchestrator_.buildCurrentPatchSysex();
+    if (lastRawPatch.size() != 196 || uiBaseline_.size() != 399) return now;
+
+    // The modulation table and the name are each taken as a whole.
+    auto edited = [&](int from, int to) {
+        return !std::equal(now.begin() + 6 + 2 * from, now.begin() + 6 + 2 * to, uiBaseline_.begin() + 6 + 2 * from);
+    };
+    auto restore = [&](int from, int to) {
+        if (edited(from, to)) return;
+        for (int i = from; i < to; ++i)
+        {
+            now[(size_t)(6 + 2 * i)] = lastRawPatch[(size_t)i] & 0x7F;
+            now[(size_t)(7 + 2 * i)] = lastRawPatch[(size_t)i] >> 7;
+        }
+    };
+    for (int i = 0; i < 128; ++i) restore(i, i + 1);
+    restore(128, 188);
+    restore(188, 196);
+    return now;
+}
+
+// Keep the engine's copy of the patch in step with the controls, whoever moved them.
+void EditorTabComponent::syncEdits()
+{
+    if (lastRawPatch.empty() || shownGeneration_ != midiEngine.getPatchGeneration()) return;
+    auto sysex = buildCurrentPatchSysex();
+    const auto cached = midiEngine.getCachedPatch();
+    if (cached.size() != 399 || std::equal(sysex.begin() + 6, sysex.end(), cached.begin() + 6)) return;
+    sysex[5] = cached[5];
+    midiEngine.setEditedPatch(sysex, shownGeneration_);
 }
 
 // --- Randomizer (TASK-0) ----------------------------------------------------
@@ -1005,7 +1039,8 @@ void EditorTabComponent::doRevert()
 void EditorTabComponent::onPatchReceived(const std::vector<uint8_t>& rawPatchBytes, int progNum)
 {
     juce::Component::SafePointer<EditorTabComponent> safeThis(this);
-    juce::MessageManager::callAsync([safeThis, rawPatchBytes, progNum] {
+    const int generation = midiEngine.getPatchGeneration();
+    juce::MessageManager::callAsync([safeThis, rawPatchBytes, progNum, generation] {
         if (safeThis == nullptr)
         {
             // safePointer is null — EditorTabComponent was destroyed before callback ran
@@ -1045,6 +1080,8 @@ void EditorTabComponent::onPatchReceived(const std::vector<uint8_t>& rawPatchByt
         }
 
         safeThis->midiEngine.setHardwareUpdateMode(false);
+        safeThis->uiBaseline_      = safeThis->patchOrchestrator_.buildCurrentPatchSysex();
+        safeThis->shownGeneration_ = generation;
 
         // Keep the displayed patch number in sync with the loaded patch.
         safeThis->setCurrentProgramNumber(progNum);
@@ -1209,7 +1246,37 @@ void EditorTabComponent::selectVoiceTab(int voice)
             "Click MIDI at the bottom and choose the output connected to the synth's MIDI IN.");
         return;
     }
-    midiEngine.selectVoice(voice);
+    if (midiEngine.isMultiLive() || midiEngine.isSynthTypeMatrix12())
+    {
+        midiEngine.selectVoice(voice);
+        return;
+    }
+
+    // First voice of the session: learn the whole multi, so the MULTI pane, saving and the
+    // project all work from here on.
+    if (!midiEngine.getCurrentMulti().isValid())
+    {
+        midiEngine.readMulti(false, voice);
+        return;
+    }
+
+    // The project brought a multi that isn't on the synth (yet). Nothing is sent unasked.
+    const auto name = modAssignmentLogic.currentMultiName;
+    juce::Component::SafePointer<EditorTabComponent> safeThis(this);
+    juce::AlertWindow::showYesNoCancelBox(juce::MessageBoxIconType::QuestionIcon, "Which multi?",
+        "This project has its own multi" + (name.isEmpty() ? juce::String() : " (" + name + ")")
+            + ".\n\nSend it to the synth, or keep what's on the synth now and use that in the project instead?",
+        "Send Project's Multi", "Keep the Synth's", "Cancel", this,
+        juce::ModalCallbackFunction::create([safeThis, voice](int result) {
+            if (safeThis == nullptr || result == 0) return;
+            auto& engine = safeThis->midiEngine;
+            if (result == 1) engine.loadMulti(engine.getCurrentMulti(), voice);
+            else
+            {
+                safeThis->modAssignmentLogic.currentMultiName = {};
+                engine.readMulti(false, voice);
+            }
+        }));
 }
 
 void EditorTabComponent::updateBusyOverlay()

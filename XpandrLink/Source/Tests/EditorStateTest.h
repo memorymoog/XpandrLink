@@ -1,0 +1,172 @@
+/*
+  EditorStateTest.h
+  Drives the real editor component: whatever is on screen must be what gets saved, stored in
+  the DAW project and sent as part of a multi -- also after the window was closed.
+*/
+#pragma once
+#include <JuceHeader.h>
+#include "MultiTransferTest.h"
+#include "../Tabs/EditorTabComponent.h"
+
+class EditorStateTest : public juce::UnitTest
+{
+public:
+    EditorStateTest() : juce::UnitTest("Editor state", "Editor") {}
+    using Rig = MultiTransferTest::Rig;
+    using Bytes = std::vector<uint8_t>;
+
+    static void pump(int ms) { juce::MessageManager::getInstance()->runDispatchLoopUntil(ms); }
+    static bool pumpUntilIdle(Rig& r, int maxMs = 15000)
+    {
+        for (int t = 0; t < maxMs; t += 10)
+        {
+            pump(10);
+            auto rs = std::move(r.synth->replies);
+            r.synth->replies.clear();
+            for (const auto& m : rs)
+                r.engine->processIncomingMessageForTest(nullptr,
+                    juce::MidiMessage::createSysExMessage(m.data() + 1, (int)m.size() - 2));
+            if (rs.empty() && r.engine->getMultiOp() == MidiEngine::MultiOp::idle && r.engine->getReadingVoice() < 0)
+            {
+                pump(50);
+                return true;
+            }
+        }
+        return false;
+    }
+    static HardwareKnob* findKnob(juce::Component& c, int paramID)
+    {
+        if (auto* k = dynamic_cast<HardwareKnob*>(&c)) if (k->paramID == paramID) return k;
+        for (auto* child : c.getChildren())
+            if (auto* k = findKnob(*child, paramID)) return k;
+        return nullptr;
+    }
+    static uint8_t raw(const Bytes& sysex, int i)
+    {
+        return sysex.size() == 399 ? (uint8_t)(sysex[(size_t)(6 + 2 * i)] | (sysex[(size_t)(7 + 2 * i)] << 7)) : 255;
+    }
+    // Value 60: ENV1 attack is param 131 / byte 61; ENV3 release is param 174 / byte 80.
+    void edit(EditorTabComponent& ed, ModAssignmentLogic& logic)
+    {
+        auto turn = [&](int id, int v) {
+            auto* k = findKnob(ed, id);
+            expect(k != nullptr, "knob " + juce::String(id));
+            if (k) k->setValue(v, juce::sendNotificationSync);
+        };
+        turn(40, 33); turn(131, 41); turn(174, 22);
+        logic.onModulationAssigned(5, 4, 27);
+        pump(300);
+    }
+    void expectEdits(const Bytes& s, const juce::String& where)
+    {
+        expectEquals((int)raw(s, 12), 33, where + ": filter freq");
+        expectEquals((int)raw(s, 61), 41, where + ": env 1 attack");
+        expectEquals((int)raw(s, 80), 22, where + ": env 3 release");
+        bool routed = false;
+        for (int i = 0; i < 20; ++i)
+            routed = routed || (raw(s, 128 + 3 * i) == 5 && raw(s, 129 + 3 * i) == 27 && raw(s, 130 + 3 * i) == 4);
+        expect(routed, where + ": modulation");
+    }
+
+    // The editor uses the user's settings file: mark its one-time notice as shown (a message
+    // box would block a test run) and put the file back afterwards.
+    struct SettingsGuard
+    {
+        juce::File file; juce::MemoryBlock before; bool existed;
+        SettingsGuard()
+        {
+            juce::PropertiesFile::Options o;
+            o.applicationName = "XpandrLink"; o.filenameSuffix = ".settings";
+            o.osxLibrarySubFolder = "Application Support"; o.folderName = "XpandrLink";
+            o.storageFormat = juce::PropertiesFile::storeAsXML;
+            file = o.getDefaultFile();
+            existed = file.loadFileAsData(before);
+            juce::PropertiesFile p(o);
+            p.setValue("ScratchpadNoticeShown", true);
+            p.setValue("MidiOutput", "");
+            p.save();
+        }
+        ~SettingsGuard() { if (existed) file.replaceWithData(before.getData(), before.getSize()); else file.deleteFile(); }
+    };
+
+    void runTest() override
+    {
+        SettingsGuard settings;
+        beginTest("edits survive saving, closing the window, and the project");
+        {
+            Rig r; ModAssignmentLogic logic;
+            auto ed = std::make_unique<EditorTabComponent>(*r.engine, logic);
+            r.engine->setMidiOutput("Fake Xpander");
+            r.engine->loadInitPatch();
+            pump(100);
+            edit(*ed, logic);
+            expectEdits(ed->buildCurrentPatchSysex(), "save");
+            expectEdits(r.engine->getCachedPatch(), "project");
+            ed.reset();
+            ed = std::make_unique<EditorTabComponent>(*r.engine, logic);
+            pump(200);
+            expectEdits(ed->buildCurrentPatchSysex(), "after reopening");
+        }
+
+        beginTest("edits to a voice belong to the multi");
+        {
+            Rig r; ModAssignmentLogic logic;
+            EditorTabComponent ed(*r.engine, logic);
+            r.engine->setMidiOutput("Fake Xpander");
+            r.engine->loadInitPatch();
+            for (auto& v : r.synth->liveVoices) v = r.engine->getCachedPatch();   // free modulation slots
+            r.engine->readMulti();     expect(pumpUntilIdle(r));
+            r.engine->selectVoice(2);  expect(pumpUntilIdle(r));
+            const auto before = r.engine->getCurrentMulti();
+            edit(ed, logic);
+            const auto after = r.engine->getCurrentMulti();
+            expectEdits(after.voices[2], "multi, voice 3");
+            for (size_t v : { 0u, 1u, 3u, 4u, 5u }) expect(after.voices[v] == before.voices[v], "other voices untouched");
+
+            // Saving keeps what the plugin holds, whatever the synth reports for the same
+            // things, and picks up only settings the plugin doesn't follow.
+            for (int v = 0; v < 6; ++v) r.engine->setMultiSetting(MultiSnapshot::Volume, v, 10 + v);
+            r.engine->readMulti(true); expect(pumpUntilIdle(r));
+            r.synth->liveMulti[9] = 1;       // the synth lost voice 4's volume...
+            r.synth->liveMulti[28] = 20;     // ...and voice 3's input was changed on its panel
+            for (auto& v : r.synth->liveVoices) v = MultiTransferTest::makePatch("WRONG", 3);
+            r.engine->readMulti(true); expect(pumpUntilIdle(r));
+            const auto saved = r.engine->getCurrentMulti();
+            for (int v = 0; v < 6; ++v) expectEquals(saved.volume(v), 10 + v);
+            expectEquals(saved.source(2), juce::String("CH 12"));
+            expect(saved.voices == after.voices);
+            expectEquals(r.engine->getActiveVoice(), 2);
+
+            r.engine->loadMulti(r.engine->getCurrentMulti());   // SEND TO SYNTH
+            expect(pumpUntilIdle(r));
+            expectEdits(r.synth->liveVoices[2], "synth after SEND");
+        }
+
+        beginTest("the same patch in all six voices is saved in all six");
+        {
+            Rig r; ModAssignmentLogic logic;
+            EditorTabComponent ed(*r.engine, logic);
+            r.engine->setMidiOutput("Fake Xpander");
+            r.engine->readMulti(); expect(pumpUntilIdle(r));
+            const auto init = MultiTransferTest::makePatch("INIT", 9);
+            for (int v = 0; v < 6; ++v)
+            {
+                r.engine->selectVoice(v); expect(pumpUntilIdle(r));
+                r.engine->loadPatchFromMemory(init.data(), init.size());
+                r.engine->sendAllNotesOff();
+                r.engine->sendPatchToSynth();
+                pump(400);
+            }
+            r.engine->readMulti(true); expect(pumpUntilIdle(r));
+            for (int v = 0; v < 6; ++v)
+            {
+                expectEquals(r.engine->getCurrentMulti().voiceName(v), juce::String("INIT"));
+                expect(MultiTransferTest::sameSound(r.synth->liveVoices[(size_t)v], init), "synth voice " + juce::String(v + 1));
+                expect(MultiTransferTest::sameSound(r.engine->getCurrentMulti().voices[(size_t)v], init),
+                       "untouched bytes stay exactly as loaded");
+            }
+        }
+    }
+};
+
+static EditorStateTest editorStateTest;

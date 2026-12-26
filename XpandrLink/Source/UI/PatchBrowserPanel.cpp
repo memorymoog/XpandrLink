@@ -401,7 +401,10 @@ void PatchBrowserPanel::applyFilter()
         selectedRow_ = (int)filteredIndices_.size() - 1;
     listBox_.updateContent();
     if (selectedRow_ >= 0)
+    {
         listBox_.selectRow(selectedRow_, false, true);
+        ++loadGeneration_;   // redrawing the list must never load a patch
+    }
     listBox_.repaint();
     updateActionButtons();
 

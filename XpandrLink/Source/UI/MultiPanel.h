@@ -28,8 +28,8 @@ public:
             addAndMakeVisible(b);
         };
         add(load_,   "Send the selected multi to the synth, replacing all six voices", [this] { loadSelected(); });
-        add(saveAs_, "Read everything from the synth and save it as a new multi",      [this] { askName("Save Multi As", suggestName(), [this](juce::String n) { captureTo(n); }); });
-        add(save_,   "Read everything from the synth into the selected multi",         [this] { saveOver(); });
+        add(saveAs_, "Save this multi, with all six sounds, under a new name",      [this] { askName("Save Multi As", suggestName(), [this](juce::String n) { captureTo(n); }); });
+        add(save_,   "Save this multi, with all six sounds, over the selected one",         [this] { saveOver(); });
         add(rename_, "Rename the selected multi", [this] { renameSelected(); });
         add(delete_, "Move the selected multi to the recycle bin", [this] { deleteSelected(); });
         add(read_,   "Read everything from the synth into this DAW project", [this] { captureTo({}); });
@@ -77,8 +77,11 @@ public:
     {
         const auto finished = std::move(onReadDone_);
         onReadDone_ = nullptr;
-        if (error.isNotEmpty()) alert("Multi", error);
-        else if (finished)      finished();
+        const bool saveAnyway = std::exchange(saveAnyway_, false);
+        if (finished && (error.isEmpty() || saveAnyway)) finished();
+        if (error.isNotEmpty())
+            alert("Multi", saveAnyway ? "Saved. But the synth didn't answer, so any changes you made on its own "
+                                        "panel to inputs, zones or detune are not included." : error);
         updateView();
     }
 
@@ -248,7 +251,9 @@ private:
             if (const auto c = base + " " + juce::String(n); !library_.exists(c)) return c;
     }
 
-    // Read the synth; then save under `name`, or only into the project if it is empty.
+    // Save under `name`, or (if it is empty) only read the synth into the project.
+    // The plugin already holds the sounds, volume, pan and transpose of a multi it knows, and
+    // those are what get saved. Only the settings it doesn't show come from the synth.
     void captureTo(const juce::String& name)
     {
         onReadDone_ = [this, name] {
@@ -262,13 +267,14 @@ private:
             list_.updateContent();
             select(name);
         };
-        start(engine_.readMulti());
+        saveAnyway_ = name.isNotEmpty() && engine_.isMultiLive();
+        start(engine_.readMulti(saveAnyway_));
     }
     void saveOver()
     {
         const auto n = selectedName();
         if (n.isEmpty()) return;
-        confirm("Replace Multi?", "Replace \"" + n + "\" with what's on the synth now?", "Replace",
+        confirm("Replace Multi?", "Replace \"" + n + "\" with the multi you're working on?", "Replace",
                 [this, n] { captureTo(n); });
     }
     void loadSelected()
@@ -278,10 +284,10 @@ private:
         onReadDone_ = [this, n] { state_.currentMultiName = n; select(n); };
         start(engine_.loadMulti(shown_));
     }
-    void sendProject() { onReadDone_ = nullptr; start(engine_.loadMulti(engine_.getCurrentMulti())); }
+    void sendProject() { engine_.flushEdits(); onReadDone_ = nullptr; start(engine_.loadMulti(engine_.getCurrentMulti())); }
     void start(const juce::String& error)
     {
-        if (error.isNotEmpty()) { onReadDone_ = nullptr; alert("Multi", error); }
+        if (error.isNotEmpty()) { onReadDone_ = nullptr; saveAnyway_ = false; alert("Multi", error); }
     }
     void renameSelected()
     {
@@ -354,6 +360,7 @@ private:
     juce::StringArray names_;
     MultiSnapshot shown_;
     std::function<void()> onReadDone_;
+    bool saveAnyway_ = false;
     static constexpr int kColumns[] = { 50, 130, 60, 76, 76, 84 };
     std::array<std::array<juce::Slider, MultiSnapshot::kNumVoices>, MultiSnapshot::kNumEditable> cells_;
     juce::Rectangle<int> tableArea_, projectArea_;

@@ -20,6 +20,7 @@
 #include "ModulationBridgeTest.h"
 #include "MultiTransferTest.h"
 #include "TimbreSpaceEngineTest.h"
+#include "EditorStateTest.h"
 
 int main()
 {

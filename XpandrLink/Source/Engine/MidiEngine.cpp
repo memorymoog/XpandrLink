@@ -911,6 +911,13 @@ void MidiEngine::handlePatchDump(const uint8_t* data, int len, juce::String& log
     if (captureForMultiRead(data, len)) { logMsg += " -> MULTI READ"; return; }
 
     if (len == 397 && data[3] == 0x00) {
+        // Reading back a voice whose sound is unchanged: keep the name it has in the plugin.
+        // Saving or renaming there doesn't reach the synth's edit buffer.
+        std::vector<uint8_t> named(data, data + len);
+        if (const int v = readingVoice_; v >= 0 && data[4] == Oberheim::kScratchpadProgram)
+            keepPluginName(v, named);
+        data = named.data();
+
         const uint8_t* packed = data + 5;  // 392 packed bytes
         std::vector<uint8_t> raw(196);
         for (int i = 0; i < 196; ++i)
@@ -934,6 +941,7 @@ void MidiEngine::handlePatchDump(const uint8_t* data, int len, juce::String& log
         for (int i = 0; i < len; ++i) lastPatchSysexCache.push_back(data[i]);
         lastPatchSysexCache.push_back(0xF7);
         lastDecodedPatchCache = raw;
+        ++patchGeneration_;
         for (auto* l : listeners) l->onPatchReceived(raw, (int)data[4]);
         if (voiceArrived) updateMultiVoice(activeVoice_, lastPatchSysexCache);
         if (voiceArrived)
@@ -1040,6 +1048,7 @@ bool MidiEngine::loadPatchFromMemory(const uint8_t* bytes, size_t sz)
         const juce::ScopedLock sl(listenerLock);
         lastPatchSysexCache.assign(bytes + i, bytes + i + 399);
         lastDecodedPatchCache = raw;
+        ++patchGeneration_;
         for (auto* l : listeners) l->onPatchReceived(raw, (int)d[4]);
         return true;
     }
@@ -1070,6 +1079,28 @@ void MidiEngine::setCachedPatch(const std::vector<uint8_t>& sysex399)
     if (sysex399.size() != 399) return;
     const juce::ScopedLock sl(listenerLock);
     lastPatchSysexCache = sysex399;
+    ++patchGeneration_;
+}
+
+bool MidiEngine::setEditedPatch(const std::vector<uint8_t>& sysex399, int generation)
+{
+    if (sysex399.size() != 399) return false;
+    const juce::ScopedLock sl(listenerLock);
+    if (generation != patchGeneration_) return false;
+    lastPatchSysexCache = sysex399;
+    updateMultiVoice(activeVoice_, sysex399);
+    return true;
+}
+
+// `body` is a patch dump without F0/F7.
+void MidiEngine::keepPluginName(int voice, std::vector<uint8_t>& body) const
+{
+    const juce::ScopedLock sl(listenerLock);
+    const auto& known = currentMulti_.voices[(size_t)voice];
+    constexpr int nameAt = 5 + 188 * 2;
+    if (!multiLive_ || known.size() != 399 || body.size() != 397
+        || !std::equal(body.begin() + 5, body.begin() + nameAt, known.begin() + 6)) return;
+    std::copy(known.begin() + 1 + nameAt, known.end() - 1, body.begin() + nameAt);
 }
 
 void MidiEngine::broadcastCachedPatch()
@@ -1083,6 +1114,7 @@ void MidiEngine::broadcastCachedPatch()
     for (int i = 0; i < 196; ++i)
         raw[i] = unpackSysexByte(packed[2 * i], packed[2 * i + 1]);
     lastDecodedPatchCache = raw;
+    ++patchGeneration_;
     int progNum = (int)lastPatchSysexCache[5];
     for (auto* l : listeners)
         l->onPatchReceived(raw, progNum);
@@ -1181,7 +1213,9 @@ void MidiEngine::sendPatchToSynth()
     // C# reference: after the dump SysEx the hardware needs a Program Change
     // to select/activate the patch (mirrors SendFullToneToSynthIntoProgram).
     enqueueMessage(std::move(cache), Oberheim::kPatchSendSettleMs);
-    enqueueAction([this, progNum] { sendProgramChange(progNum); }, 0);
+    // In a multi, let the voice finish recalling before another voice can be selected.
+    enqueueAction([this, progNum] { sendProgramChange(progNum); },
+                  isVoiceMode() ? Oberheim::kVoiceLoadSettleMs : 0);
 }
 
 void MidiEngine::sendPatchBytesToSlot(const std::vector<uint8_t>& sysex399, int targetSlot)
@@ -1220,6 +1254,7 @@ bool MidiEngine::selectVoice(int voice)
     if (voice < 0 || voice >= Oberheim::kNumVoices) return false;
     if (!midiOutputBackend_->isOpen() || readingVoice_ >= 0 || multiOp_ != MultiOp::idle) return false;
 
+    flushEdits();        // the voice being left keeps its last edits
     leaveMultiEdit(false);
     panelVoice_     = -1;
     followPanel_    = true;
@@ -1268,14 +1303,17 @@ void MidiEngine::notifyMultiState(bool finished, const juce::String& error)
     for (auto* l : listeners) l->onMultiStateChanged(finished, error);
 }
 
-juce::String MidiEngine::readMulti()
+juce::String MidiEngine::readMulti(bool settingsOnly, int voiceAfter)
 {
     if (!midiOutputBackend_->isOpen()) return "Choose the synth's MIDI output in the MIDI pane first.";
     if (synthTypeIsMatrix12)           return "Multis are only supported on the Xpander for now.";
     if (readingVoice_ >= 0 || multiOp_ != MultiOp::idle) return "The synth is busy. Try again in a moment.";
 
+    flushEdits();
     leaveMultiEdit(false);
     voiceBeforeMulti_ = activeVoice_;
+    voiceAfterMulti_  = voiceAfter;
+    multiSettingsOnly_ = settingsOnly && multiLive_;
     activeVoice_ = -1;
     panelVoice_  = -1;
     followPanel_ = true;
@@ -1343,33 +1381,43 @@ void MidiEngine::updateMultiState(juce::uint32 now)
     }
 
     if (step == 0)
+    {
         multiWork_.readSettings(rx.data(), (int)rx.size());
+        if (multiSettingsOnly_)
+        {
+            const auto known = getCurrentMulti();
+            multiWork_.voices = known.voices;
+            std::copy(known.settings.begin(), known.settings.begin() + 18, multiWork_.settings.begin());
+        }
+    }
     else
     {
+        keepPluginName(step - 1, rx);
         auto& v = multiWork_.voices[(size_t)(step - 1)];
         v.push_back(0xF0);
         v.insert(v.end(), rx.begin(), rx.end());
         v.push_back(0xF7);
     }
-    if (step < MultiSnapshot::kNumVoices) { beginMultiReadStep(step + 1); return; }
+    if (step < MultiSnapshot::kNumVoices && !multiSettingsOnly_) { beginMultiReadStep(step + 1); return; }
 
     if (!multiWork_.isValid()) { finishMultiOp("The synth sent an incomplete multi."); return; }
     setCurrentMulti(multiWork_);
     multiLive_ = true;
 
     // Leave the synth as it was: the same voice selected, or the multi itself.
-    const int before = voiceBeforeMulti_;
+    const int before = voiceBeforeMulti_, after = voiceAfterMulti_;
     if (before >= 0) enqueueExclusiveVoice(before);
     else             enqueueMultiSelected();
-    enqueueAction([this, before] {
+    enqueueAction([this, before, after] {
         if (multiOp_ != MultiOp::reading) return;
         activeVoice_ = before;
         finishMultiOp({});
+        if (after >= 0) selectVoice(after);
     });
     multiStepStart_ = now;
 }
 
-juce::String MidiEngine::loadMulti(const MultiSnapshot& s)
+juce::String MidiEngine::loadMulti(const MultiSnapshot& s, int voiceAfter)
 {
     if (!s.isValid())                  return "That multi is incomplete.";
     if (!midiOutputBackend_->isOpen()) return "Choose the synth's MIDI output in the MIDI pane first.";
@@ -1410,11 +1458,11 @@ juce::String MidiEngine::loadMulti(const MultiSnapshot& s)
         // With one voice selected a program change recalls the patch into that voice only.
         enqueueAction([this, slot] { sendProgramChange(slot); }, Oberheim::kVoiceLoadSettleMs);
     }
-    enqueueAction([this, s] {
+    enqueueAction([this, s, voiceAfter] {
         setCurrentMulti(s);
         multiLive_ = true;
         finishMultiOp({});
-        selectVoice(0);      // show the first voice, read back from the synth
+        selectVoice(voiceAfter);      // show it, read back from the synth
     });
     notifyMultiState(false, {});
     return {};

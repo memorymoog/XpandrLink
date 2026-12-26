@@ -24,7 +24,7 @@
 #include "../UI/TitleBarComponent.h"
 #include "../UI/BottomPaneManager.h"
 
-class EditorTabComponent : public juce::Component, public MidiEngine::Listener
+class EditorTabComponent : public juce::Component, public MidiEngine::Listener, private juce::Timer
 {
 public:
     EditorTabComponent(MidiEngine& e, ModAssignmentLogic& modLogic);
@@ -104,6 +104,12 @@ private:
 
     juce::String currentPatchName{"--------"};
     std::vector<uint8_t> lastRawPatch;
+    // What the controls produced right after lastRawPatch was shown. Only what differs from
+    // this was edited; everything else keeps the bytes the synth sent.
+    std::vector<uint8_t> uiBaseline_;
+    int  shownGeneration_ = -1;
+    void timerCallback() override { syncEdits(); }
+    void syncEdits();
 
     // Main content pages
     std::unique_ptr<VoiceArchitectureComponent> voiceArch;

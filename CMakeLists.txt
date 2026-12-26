@@ -12,7 +12,7 @@ project(XpandrLink VERSION 1.0.0 LANGUAGES C CXX)
 # can't carry a pre-release suffix some hosts won't parse. Update this to match the
 # current GitHub release tag; PROJECT_VERSION only needs to change for an actual
 # version bump, not every pre-release tag.
-set(XPANDRLINK_RELEASE_LABEL "1.0.0-beta.6+m6")
+set(XPANDRLINK_RELEASE_LABEL "1.0.0-beta.6+m7")
 
 # JUCE lives as a sibling directory (same setup as the previous Projucer config).
 add_subdirectory(../JUCE "${CMAKE_BINARY_DIR}/JUCE" EXCLUDE_FROM_ALL)
@@ -152,6 +152,12 @@ target_sources(XpandrLink_Tests PRIVATE
     XpandrLink/Source/Engine/MidiEngine.cpp
     XpandrLink/Source/Engine/MidiSendQueue.cpp
     XpandrLink/Source/Tabs/PatchOrchestrator.cpp
+    XpandrLink/Source/Tabs/EditorTabComponent.cpp
+    XpandrLink/Source/UI/ModulePanel.cpp
+    XpandrLink/Source/UI/PatchBrowserPanel.cpp
+    XpandrLink/Source/UI/PatchBrowserPanelActions.cpp
+    XpandrLink/Source/UI/TimbreSpacePanel.cpp
+    XpandrLink/Source/UI/TitleBarComponent.cpp
     XpandrLink/Source/Data/PatchLibrary.cpp
     XpandrLink/Source/Data/PatchSysexFile.cpp
     XpandrLink/Source/UI/ModSummaryPanel.cpp
@@ -173,6 +179,11 @@ target_compile_definitions(XpandrLink_Tests PRIVATE
     JUCE_USE_CURL=0
     JUCE_VST3_CAN_REPLACE_VST2=0
 )
+
+# Lets tests run the message loop, so the real editor component can be exercised.
+target_compile_definitions(XpandrLink_Tests PRIVATE
+    JUCE_MODAL_LOOPS_PERMITTED=1
+    XPANDRLINK_RELEASE_LABEL="${XPANDRLINK_RELEASE_LABEL}")
 
 target_link_libraries(XpandrLink_Tests PRIVATE
     XpandrLinkBinaryData

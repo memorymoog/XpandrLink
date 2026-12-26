@@ -226,6 +226,8 @@ void XpandrLinkAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
     // Force cache[5] to the scratchpad slot so restore always lands at slot 99, matching
     // the redirect that sendPatchToSynth applies. The original program number is kept in
     // the library file; it is irrelevant in a DAW session context.
+    if (juce::MessageManager::getInstance()->isThisTheMessageThread())
+        midiEngine.flushEdits();
     auto cachedPatch = midiEngine.getCachedPatch();
     if (!cachedPatch.empty())
     {
