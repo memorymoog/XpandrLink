@@ -179,6 +179,7 @@ juce::StringArray MidiEngine::getEnabledMidiInputNames() const
 }
 
 void MidiEngine::setMidiOutput(const juce::String& deviceName) {
+    const auto previousOutput = midiOutputBackend_->isOpen() ? midiOutputBackend_->getName() : juce::String();
     juce::String openedIdentifier;
     {
         // Lock: the MIDI thread dereferences midiOutputBackend_ in the thru-forward path.
@@ -194,7 +195,8 @@ void MidiEngine::setMidiOutput(const juce::String& deviceName) {
         && externalDeviceManager->getDefaultMidiOutputIdentifier() != openedIdentifier)
         externalDeviceManager->setDefaultMidiOutputDevice(openedIdentifier);
     sendScheduler_.reset();  // clears the queue + queued-page dedup state (leaves nextSendTime_)
-    multiLive_     = false;
+    // Reopening the window sets the same port again; that doesn't change what's on the synth.
+    if (deviceName != previousOutput) multiLive_ = false;
     multiEditing_  = multiEditQueued_ = false;
     multiPending_  = {};
     lastSentPage   = -1;     // unrelated cross-thread atomics — stay on MidiEngine

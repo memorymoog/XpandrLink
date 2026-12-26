@@ -159,7 +159,7 @@ public:
             auto* pane    = findChild<MultiPanel>(ed);
             auto* title   = findChild<TitleBarComponent>(ed);
             expect(pane != nullptr && title != nullptr);
-            pane->onPatchClicked(3); expect(pumpUntilIdle(r)); pump(100);
+            pane->clickRow(3, true); expect(pumpUntilIdle(r)); pump(100);
             expectEquals(r.engine->getActiveVoice(), 3);
             auto* browser = findChild<PatchBrowserPanel>(ed);
             expect(browser != nullptr && browser->isVisible());
@@ -177,11 +177,21 @@ public:
             expectEquals(title->getPatchName(), juce::String("RENAMED"));
             expectEquals(r.engine->getCurrentMulti().voiceName(3), juce::String("RENAMED"));
 
-            pane->onPatchClicked(0); expect(pumpUntilIdle(r)); pump(100);
+            pane->clickRow(0, true); expect(pumpUntilIdle(r)); pump(100);
             expect(browser->isVisible(), "stays open for the next voice");
             expectEquals(title->getPatchName(), juce::String("LIVE1"));
             r.engine->selectVoice(3); expect(pumpUntilIdle(r)); pump(100);
             expectEquals(title->getPatchName(), juce::String("RENAMED"));
+
+            browser->setVisible(false);
+            pane->clickRow(5, false); expect(pumpUntilIdle(r)); pump(100);
+            expectEquals(r.engine->getActiveVoice(), 5, "clicking elsewhere in a row just selects the voice");
+            expect(!browser->isVisible());
+
+            r.engine->setMidiOutput("Fake Xpander");
+            expect(r.engine->isMultiLive(), "reopening the window sets the same port again");
+            r.engine->setMidiOutput("Another Synth");
+            expect(!r.engine->isMultiLive());
         }
 
         beginTest("the same patch in all six voices is saved in all six");

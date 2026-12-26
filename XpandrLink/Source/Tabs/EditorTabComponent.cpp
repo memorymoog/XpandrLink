@@ -145,7 +145,11 @@ EditorTabComponent::EditorTabComponent(MidiEngine& e, ModAssignmentLogic& modLog
     addChildComponent(bridgePanel_.get());
     multiPanel_.reset(new MultiPanel(midiEngine, modAssignmentLogic));
     addChildComponent(multiPanel_.get());
-    multiPanel_->onPatchClicked = [this](int v) { choosePatchForVoice(v); };
+    multiPanel_->onVoiceClicked = [this](int v, bool choosePatch) {
+        if (choosePatch) choosePatchForVoice(v);
+        else if (midiEngine.getActiveVoice() != v) { browserForVoice_ = -1; selectVoiceTab(v); }
+    };
+    multiPanel_->onLoadingForVoice = [this](int v, bool choosePatch) { browserForVoice_ = choosePatch ? v : -1; };
 
     // Styling only — BottomPaneManager (addPane/addAction) owns each button's onClick.
     auto styleNavBtn = [&](juce::TextButton& btn) {

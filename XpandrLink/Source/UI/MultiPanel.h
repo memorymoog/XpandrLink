@@ -46,7 +46,10 @@ public:
         for (auto* b : { &load_, &saveAs_, &save_, &rename_, &delete_, &read_, &send_ }) b->setLookAndFeel(nullptr);
     }
 
-    std::function<void(int voice)> onPatchClicked;   // choose another patch for this voice
+    // A row was clicked: select that voice, and offer other patches if it was the patch name.
+    std::function<void(int voice, bool choosePatch)> onVoiceClicked;
+    // The multi being looked at is now loading; the same applies once it is on the synth.
+    std::function<void(int voice, bool choosePatch)> onLoadingForVoice;
 
     void refresh()
     {
@@ -129,8 +132,7 @@ public:
             const int tr = multi.transpose(v);
             const juce::String cells[] = { juce::String(v + 1), multi.voiceName(v), multi.source(v),
                                            juce::String(multi.volume(v)), multi.pan(v), signedText(tr) };
-            if (current)     // a drop-down, like the patch name at the top
-            {
+            {                // a drop-down, like the patch name at the top
                 const auto cell = patchCell(v);
                 g.setColour(theme.vfdBackground);
                 g.fillRect(cell);
@@ -149,12 +151,23 @@ public:
         }
     }
 
-    void mouseMove(const juce::MouseEvent& e) override { setHover(patchVoiceAt(e.getPosition())); }
+    void mouseMove(const juce::MouseEvent& e) override { setHover(rowAt(e.getPosition())); }
     void mouseExit(const juce::MouseEvent&) override   { setHover(-1); }
     void mouseUp(const juce::MouseEvent& e) override
     {
-        const int v = patchVoiceAt(e.getPosition());
-        if (v >= 0 && v == patchVoiceAt(e.getMouseDownPosition()) && onPatchClicked) onPatchClicked(v);
+        const int v = rowAt(e.getPosition());
+        if (v >= 0 && v == rowAt(e.getMouseDownPosition())) clickRow(v, patchCell(v).contains(e.getPosition()));
+    }
+    void clickRow(int v, bool choosePatch)
+    {
+        if (showsCurrent()) { if (onVoiceClicked) onVoiceClicked(v, choosePatch); return; }
+        const auto n = selectedName();
+        confirm("Load Multi?", "\"" + n + "\" isn't on the synth yet. Load it now?\n\n"
+                               "This replaces all six voices, including anything you haven't saved.", "Load",
+                [this, v, choosePatch] {
+                    if (onLoadingForVoice) onLoadingForVoice(v, choosePatch);
+                    loadSelected(v);
+                });
     }
 
     void resized() override
@@ -222,12 +235,12 @@ private:
     {
         return { tableArea_.getX() + kColumns[0], tableArea_.getY() + 34 + 18 * v, kColumns[1] - 8, 17 };
     }
-    int patchVoiceAt(juce::Point<int> p) const
+    int rowAt(juce::Point<int> p) const
     {
-        if (showsCurrent() && engine_.getCurrentMulti().isValid())
-            for (int v = 0; v < MultiSnapshot::kNumVoices; ++v)
-                if (patchCell(v).contains(p)) return v;
-        return -1;
+        const int v = (p.y - tableArea_.getY() - 34) / 18;
+        const bool shown = shown_.isValid() || engine_.getCurrentMulti().isValid();
+        return shown && p.y >= tableArea_.getY() + 34 && v < MultiSnapshot::kNumVoices
+               && p.x >= tableArea_.getX() && p.x < tableArea_.getRight() ? v : -1;
     }
     void setHover(int v)
     {
@@ -322,12 +335,12 @@ private:
         confirm("Replace Multi?", "Replace \"" + n + "\" with the multi you're working on?", "Replace",
                 [this, n] { captureTo(n); });
     }
-    void loadSelected()
+    void loadSelected(int voiceAfter = 0)
     {
         if (!shown_.isValid()) return;
         const auto n = selectedName();
         onReadDone_ = [this, n] { state_.currentMultiName = n; select(n); };
-        start(engine_.loadMulti(shown_));
+        start(engine_.loadMulti(shown_, voiceAfter));
     }
     void sendProject() { engine_.flushEdits(); onReadDone_ = nullptr; start(engine_.loadMulti(engine_.getCurrentMulti())); }
     void start(const juce::String& error)
