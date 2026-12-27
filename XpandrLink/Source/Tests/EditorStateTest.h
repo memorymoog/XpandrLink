@@ -183,6 +183,19 @@ public:
             r.engine->selectVoice(3); expect(pumpUntilIdle(r)); pump(100);
             expectEquals(title->getPatchName(), juce::String("RENAMED"));
 
+            // PAN is a drop-down of the eight positions, and follows the synth's panel.
+            juce::Array<VfdDropdown*> pans;
+            for (auto* c : pane->getChildren()) if (auto* d = dynamic_cast<VfdDropdown*>(c)) pans.add(d);
+            expectEquals(pans.size(), 6);
+            expect(pans[1]->isVisible());
+            pans[1]->onChange(MultiSnapshot::kPanDirect); pump(1200);
+            expectEquals((int)r.synth->liveMulti[13], 7);
+            const uint8_t page[] = { 0x10, 0x02, 0x0B, 0x61, 0x00 }, turn[] = { 0x10, 0x02, 0x0A, 0x00, 0x19, 0x00, 0x7E, 0x01, 0x00, 0x00 };
+            r.engine->processIncomingMessageForTest(nullptr, juce::MidiMessage::createSysExMessage(page, 5));
+            r.engine->processIncomingMessageForTest(nullptr, juce::MidiMessage::createSysExMessage(turn, 10));
+            pump(100);
+            expectEquals(pans[1]->getSelectedIndex(), 5);
+
             pane->clickRow(3, true); pump(100);
             expect(!browser->isVisible(), "same patch name again closes it, like the one at the top");
             pane->clickRow(3, true); pump(100);

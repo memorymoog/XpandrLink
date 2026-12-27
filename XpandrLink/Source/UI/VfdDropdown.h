@@ -11,6 +11,7 @@ public:
     VfdDropdown(const juce::String& labelText, ModAssignmentLogic* modLogic = nullptr);
 
     int paramID = -1;
+    bool showArrow = false;
     std::function<void(int)>  onChange;
     std::function<void()>     onAssignmentCallback;
 

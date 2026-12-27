@@ -6,6 +6,7 @@
 #include "HardwareButtonLookAndFeel.h"
 #include "ModAssignmentLogic.h"
 #include "ThemeData.h"
+#include "VfdDropdown.h"
 
 // Multi presets: the library on the left, what's inside the selected one on the right.
 class MultiPanel : public juce::Component, private juce::ListBoxModel
@@ -37,7 +38,19 @@ public:
 
         for (int s = 0; s < MultiSnapshot::kNumEditable; ++s)
             for (int v = 0; v < MultiSnapshot::kNumVoices; ++v)
-                setUpCell(cells_[(size_t)s][(size_t)v], (MultiSnapshot::Setting)s, v);
+                if (s != MultiSnapshot::Pan)
+                    setUpCell(cells_[(size_t)s][(size_t)v], (MultiSnapshot::Setting)s, v);
+
+        juce::StringArray pans;
+        for (int p = 0; p <= MultiSnapshot::kPanDirect; ++p) pans.add(MultiSnapshot::panName(p));
+        for (int v = 0; v < MultiSnapshot::kNumVoices; ++v)
+        {
+            auto& c = pans_[(size_t)v];
+            c.setItems(pans);
+            c.showArrow = true;
+            c.onChange = [this, v](int p) { engine_.setMultiSetting(MultiSnapshot::Pan, v, p); repaint(); };
+            addChildComponent(c);
+        }
         refresh();
     }
 
@@ -69,6 +82,12 @@ public:
         for (int s = 0; s < MultiSnapshot::kNumEditable; ++s)
             for (int v = 0; v < MultiSnapshot::kNumVoices; ++v)
             {
+                if (s == MultiSnapshot::Pan)
+                {
+                    pans_[(size_t)v].setVisible(edit);
+                    if (edit) pans_[(size_t)v].setSelectedIndex(multi.get(MultiSnapshot::Pan, v));
+                    continue;
+                }
                 auto& c = cells_[(size_t)s][(size_t)v];
                 c.setVisible(edit);
                 if (edit && !c.isMouseButtonDown())
@@ -201,7 +220,11 @@ public:
         for (int c = 0; c < 3; ++c)
         {
             for (int v = 0; v < MultiSnapshot::kNumVoices; ++v)
-                cells_[(size_t)order[c]][(size_t)v].setBounds(x, tableArea_.getY() + 34 + 18 * v, kColumns[3 + c] - 8, 17);
+            {
+                auto& cell = order[c] == MultiSnapshot::Pan ? static_cast<juce::Component&>(pans_[(size_t)v])
+                                                            : cells_[(size_t)order[c]][(size_t)v];
+                cell.setBounds(x, tableArea_.getY() + 34 + 18 * v, kColumns[3 + c] - 8, 17);
+            }
             x += kColumns[3 + c];
         }
         auto p = a.removeFromLeft(140);
@@ -293,17 +316,6 @@ private:
         {
             c.setRange(-24, 24, 1);
             c.textFromValueFunction = [](double d) { return signedText((int)d); };
-        }
-        else if (s == MultiSnapshot::Pan)
-        {
-            c.setRange(0, MultiSnapshot::kPanDirect, 1);
-            c.setTooltip("LEFT to RIGHT in the mix, or DIR: only on this voice's own output");
-            c.textFromValueFunction = [](double d) { return MultiSnapshot::panName((int)d); };
-            c.valueFromTextFunction = [&c](const juce::String& typed) {
-                for (int p = 0; p <= MultiSnapshot::kPanDirect; ++p)
-                    if (typed.trim().equalsIgnoreCase(MultiSnapshot::panName(p))) return (double)p;
-                return c.getValue();
-            };
         }
         else c.setRange(0, 63, 1);
         c.updateText();
@@ -433,6 +445,8 @@ private:
     bool handledOnPress_ = false;
     static constexpr int kColumns[] = { 50, 130, 60, 76, 76, 84 };
     std::array<std::array<juce::Slider, MultiSnapshot::kNumVoices>, MultiSnapshot::kNumEditable> cells_;
+    std::array<VfdDropdown, MultiSnapshot::kNumVoices> pans_ { VfdDropdown { "" }, VfdDropdown { "" }, VfdDropdown { "" },
+                                                               VfdDropdown { "" }, VfdDropdown { "" }, VfdDropdown { "" } };
     juce::Rectangle<int> tableArea_, projectArea_;
     HardwareButtonLookAndFeel laf_;
     juce::ListBox list_;

@@ -98,6 +98,15 @@ void VfdDropdown::paint(juce::Graphics& g)
         g.drawText(valStr, inner, juce::Justification::centredLeft);
     }
 
+    if (showArrow)
+    {
+        const auto c = vfdArea.withTrimmedLeft(vfdArea.getWidth() - 13.0f).withSizeKeepingCentre(7.0f, 4.0f);
+        juce::Path arrow;
+        arrow.addTriangle(c.getTopLeft(), c.getTopRight(), { c.getCentreX(), c.getBottom() });
+        g.setColour(theme.textLabel);
+        g.fillPath(arrow);
+    }
+
     if (!isEnabled())
     {
         g.setColour(juce::Colour(0x88000000));
@@ -126,9 +135,9 @@ void VfdDropdown::mouseDown(const juce::MouseEvent&)
 
     if (modAssignmentLogic) modAssignmentLogic->notifyDestinationFocused(paramID);
 
-    // Screen rect of the VFD box (label 14px + VFD 22px)
+    // Screen rect of the VFD box (label 14px + VFD 22px; without a label it is all box)
     auto vfdScreen = localAreaToGlobal(
-        getLocalBounds().withTrimmedTop(14).removeFromTop(22).reduced(2, 0));
+        (hasLabel() ? getLocalBounds().withTrimmedTop(14).removeFromTop(22) : getLocalBounds()).reduced(2, 0));
 
     juce::Component::SafePointer<VfdDropdown> safe(this);
     VfdPopupList::show(items, selectedIdx, vfdScreen, [safe](int idx) {
