@@ -153,8 +153,17 @@ public:
 
     void mouseMove(const juce::MouseEvent& e) override { setHover(rowAt(e.getPosition())); }
     void mouseExit(const juce::MouseEvent&) override   { setHover(-1); }
+    // Patch names act on press, like the one at the top. On release the browser would already
+    // have closed itself as "clicked outside", and be opened again.
+    void mouseDown(const juce::MouseEvent& e) override
+    {
+        const int v = rowAt(e.getPosition());
+        handledOnPress_ = v >= 0 && showsCurrent() && patchCell(v).contains(e.getPosition());
+        if (handledOnPress_) clickRow(v, true);
+    }
     void mouseUp(const juce::MouseEvent& e) override
     {
+        if (handledOnPress_) return;
         const int v = rowAt(e.getPosition());
         if (v >= 0 && v == rowAt(e.getMouseDownPosition())) clickRow(v, patchCell(v).contains(e.getPosition()));
     }
@@ -420,6 +429,7 @@ private:
     std::function<void()> onReadDone_;
     bool saveAnyway_ = false;
     int  hoverVoice_ = -1;
+    bool handledOnPress_ = false;
     static constexpr int kColumns[] = { 50, 130, 60, 76, 76, 84 };
     std::array<std::array<juce::Slider, MultiSnapshot::kNumVoices>, MultiSnapshot::kNumEditable> cells_;
     juce::Rectangle<int> tableArea_, projectArea_;

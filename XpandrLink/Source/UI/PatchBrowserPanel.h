@@ -60,6 +60,9 @@ public:
     void listBoxItemDoubleClicked(int row, const juce::MouseEvent& e) override;
     void backgroundClicked(const juce::MouseEvent&) override;
 
+    // The click being handled right now is not a click outside: stay open.
+    void keepOpenForThisClick() { showedAt_ = juce::Time::currentTimeMillis(); }
+
     // ---- Desktop::MouseListener — click-outside dismissal ------------------
     void mouseDown(const juce::MouseEvent& e) override;
 

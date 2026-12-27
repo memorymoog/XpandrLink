@@ -547,7 +547,11 @@ void EditorTabComponent::openOrClosePatchBrowser()
 
 void EditorTabComponent::choosePatchForVoice(int voice)
 {
-    if (midiEngine.isMultiLive() && midiEngine.getActiveVoice() == voice) { showPatchBrowser(); return; }
+    // Same voice again: open or close, exactly like the patch name at the top.
+    if (midiEngine.isMultiLive() && midiEngine.getActiveVoice() == voice) { openOrClosePatchBrowser(); return; }
+
+    // Another voice: an open browser stays open and moves on to that voice.
+    if (patchBrowserPanel_ && patchBrowserPanel_->isVisible()) patchBrowserPanel_->keepOpenForThisClick();
     browserForVoice_ = voice;
     selectVoiceTab(voice);
 }

@@ -183,6 +183,10 @@ public:
             r.engine->selectVoice(3); expect(pumpUntilIdle(r)); pump(100);
             expectEquals(title->getPatchName(), juce::String("RENAMED"));
 
+            pane->clickRow(3, true); pump(100);
+            expect(!browser->isVisible(), "same patch name again closes it, like the one at the top");
+            pane->clickRow(3, true); pump(100);
+            expect(browser->isVisible(), "and again opens it");
             browser->setVisible(false);
             pane->clickRow(5, false); expect(pumpUntilIdle(r)); pump(100);
             expectEquals(r.engine->getActiveVoice(), 5, "clicking elsewhere in a row just selects the voice");
