@@ -86,6 +86,11 @@ private:
     juce::Array<int>  filteredIndices_;
     bool              showFavoritesOnly_ = false;
     int               selectedRow_       = -1;
+    juce::String      selectedId_;              // the patch itself; rows move when the list changes
+
+    // Where each list (ALL, FAV) was left.
+    struct ListPlace { juce::String patchId; int scrollY = 0; bool visited = false; };
+    ListPlace         places_[2];
     int               loadGeneration_    = 0;   // cancels stale debounced loads
     bool              selectOnly_        = false; // report-only selection (Morph Load B)
     juce::int64       showedAt_          = 0;   // time panel became visible (ms)
@@ -102,6 +107,7 @@ private:
     void stepBy(int delta);
 
     void applyFilter();
+    void setSelectedRow(int row);
     void updateActionButtons();
     void loadPatch(int libIdx);
 

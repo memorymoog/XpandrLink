@@ -192,7 +192,7 @@ void PatchBrowserPanel::doRemove()
             if (result == 1)
             {
                 safe->library_.removePatches(libIdxs);
-                safe->selectedRow_ = -1;
+                safe->setSelectedRow(-1);
                 safe->listBox_.deselectAllRows();
                 safe->applyFilter();
                 safe->statusLabel_.setText(n == 1 ? "Removed: " + onlyName
@@ -283,7 +283,7 @@ void PatchBrowserPanel::cycleSort()
                              : SM::Name;
     library_.setSortMode(m);
     updateSortButtonLabel();
-    selectedRow_ = -1;
+    setSelectedRow(-1);
     listBox_.deselectAllRows();
     applyFilter();
 }

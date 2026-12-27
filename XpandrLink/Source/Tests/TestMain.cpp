@@ -21,6 +21,7 @@
 #include "MultiTransferTest.h"
 #include "TimbreSpaceEngineTest.h"
 #include "EditorStateTest.h"
+#include "PatchBrowserPlaceTest.h"
 
 int main()
 {

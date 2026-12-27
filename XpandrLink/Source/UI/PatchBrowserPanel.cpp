@@ -77,7 +77,7 @@ PatchBrowserPanel::PatchBrowserPanel(PatchLibrary& library, MidiEngine& engine)
             return;
         }
         library_.removeDuplicates();
-        selectedRow_ = -1;
+        setSelectedRow(-1);
         applyFilter();
         statusLabel_.setText("Removed " + juce::String(dupes) + " duplicate"
                              + (dupes != 1 ? "s" : ""), juce::dontSendNotification);
@@ -303,7 +303,7 @@ void PatchBrowserPanel::listBoxItemClicked(int row, const juce::MouseEvent& e)
     {
         // Name zone — load immediately; increment generation to cancel the
         // debounced load that selectedRowsChanged already queued.
-        selectedRow_ = row;
+        setSelectedRow(row);
         loadPatch(libIdx);
         ++loadGeneration_;
     }
@@ -321,7 +321,7 @@ void PatchBrowserPanel::listBoxItemDoubleClicked(int row, const juce::MouseEvent
 void PatchBrowserPanel::backgroundClicked(const juce::MouseEvent&)
 {
     listBox_.deselectAllRows();
-    selectedRow_ = -1;
+    setSelectedRow(-1);
 }
 
 void PatchBrowserPanel::mouseDown(const juce::MouseEvent& e)
@@ -358,7 +358,7 @@ void PatchBrowserPanel::stepBy(int delta)
     int newRow = juce::jlimit(0, (int)filteredIndices_.size() - 1,
                               selectedRow_ + delta);
     if (newRow == selectedRow_ && filteredIndices_.size() > 1) return;
-    selectedRow_ = newRow;
+    setSelectedRow(newRow);
     listBox_.selectRow(newRow);
     listBox_.scrollToEnsureRowIsOnscreen(newRow);
     loadPatch(filteredIndices_[newRow]);
@@ -387,24 +387,45 @@ void PatchBrowserPanel::setupActionBtn(juce::TextButton& btn, const juce::String
 
 void PatchBrowserPanel::setShowFavoritesOnly(bool showFavoritesOnly)
 {
+    const bool switching = showFavoritesOnly != showFavoritesOnly_;
+    if (switching)
+    {
+        auto& left = places_[showFavoritesOnly_ ? 1 : 0];
+        left = { selectedId_, listBox_.getViewport()->getViewPositionY(), true };
+        // First visit: keep the same patch highlighted if the other list has it too.
+        if (const auto& next = places_[showFavoritesOnly ? 1 : 0]; next.visited)
+            selectedId_ = next.patchId;
+    }
+
     showFavoritesOnly_ = showFavoritesOnly;
     btnAll_.setToggleState(!showFavoritesOnly, juce::dontSendNotification);
     btnFav_.setToggleState(showFavoritesOnly,  juce::dontSendNotification);
     applyFilter();
+
+    if (const auto& place = places_[showFavoritesOnly ? 1 : 0]; switching && place.visited)
+        listBox_.getViewport()->setViewPosition(0, place.scrollY);
+}
+
+void PatchBrowserPanel::setSelectedRow(int row)
+{
+    selectedRow_ = row;
+    selectedId_  = row >= 0 && row < (int)filteredIndices_.size()
+                 ? library_.getPatch(filteredIndices_[row]).id : juce::String();
 }
 
 void PatchBrowserPanel::applyFilter()
 {
     filteredIndices_ = library_.search(searchBox_.getText(), showFavoritesOnly_);
-    // Clamp selectedRow_ to valid range after filter change
-    if (selectedRow_ >= (int)filteredIndices_.size())
-        selectedRow_ = (int)filteredIndices_.size() - 1;
+    // Follow the selected patch to its new row. If this list doesn't have it, nothing is
+    // selected; selectedId_ is kept, so clearing a search brings the highlight back.
+    selectedRow_ = -1;
+    if (selectedId_.isNotEmpty())
+        for (int r = 0; r < (int)filteredIndices_.size(); ++r)
+            if (library_.getPatch(filteredIndices_[r]).id == selectedId_) { selectedRow_ = r; break; }
     listBox_.updateContent();
-    if (selectedRow_ >= 0)
-    {
-        listBox_.selectRow(selectedRow_, false, true);
-        ++loadGeneration_;   // redrawing the list must never load a patch
-    }
+    if (selectedRow_ >= 0) listBox_.selectRow(selectedRow_, false, true);
+    else                   listBox_.deselectAllRows();
+    ++loadGeneration_;   // redrawing the list must never load a patch
     listBox_.repaint();
     updateActionButtons();
 
@@ -438,7 +459,7 @@ void PatchBrowserPanel::loadPatch(int libIdx)
     if (selectOnly_)
     {
         for (int r = 0; r < (int)filteredIndices_.size(); ++r)
-            if (filteredIndices_[r] == libIdx) { selectedRow_ = r; break; }
+            if (filteredIndices_[r] == libIdx) { setSelectedRow(r); break; }
         statusLabel_.setText("Selected: " + entry.name, juce::dontSendNotification);
         updateActionButtons();
         if (onPatchLoaded) onPatchLoaded(entry, libIdx);
@@ -454,7 +475,7 @@ void PatchBrowserPanel::loadPatch(int libIdx)
         midiEngine_.sendPatchToSynth();
         // Update selectedRow_ to match the loaded patch so stepBy() knows position
         for (int r = 0; r < (int)filteredIndices_.size(); ++r)
-            if (filteredIndices_[r] == libIdx) { selectedRow_ = r; break; }
+            if (filteredIndices_[r] == libIdx) { setSelectedRow(r); break; }
         statusLabel_.setText("Loaded: " + entry.name, juce::dontSendNotification);
         updateActionButtons();
         if (onPatchLoaded) onPatchLoaded(entry, libIdx);
