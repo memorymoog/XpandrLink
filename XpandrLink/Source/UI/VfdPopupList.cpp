@@ -86,7 +86,15 @@ void VfdPopupList::mouseExit(const juce::MouseEvent&) { hoverIdx_ = -1; repaint(
 void VfdPopupList::mouseDown(const juce::MouseEvent& e)
 {
     auto local = e.getEventRelativeTo(this).getPosition();
-    if (!getLocalBounds().contains(local)) { dismiss(); return; }
+    if (!getLocalBounds().contains(local)) dismiss();
+}
+
+// Picks on release. Closing on press would lose the release when the list hangs outside the
+// plugin window, and the next click anywhere would then be swallowed.
+void VfdPopupList::mouseUp(const juce::MouseEvent& e)
+{
+    auto local = e.getEventRelativeTo(this).getPosition();
+    if (dismissed_ || !getLocalBounds().contains(local)) return;
     int idx = hitItem(local.y);
     if (idx >= 0 && idx < items_.size()) {
         selectedIdx_ = idx;

@@ -16,6 +16,7 @@ public:
     void mouseMove(const juce::MouseEvent& e) override;
     void mouseExit(const juce::MouseEvent&) override;
     void mouseDown(const juce::MouseEvent& e) override;
+    void mouseUp(const juce::MouseEvent& e) override;
     void mouseWheelMove(const juce::MouseEvent&, const juce::MouseWheelDetails& w) override;
     void inputAttemptWhenModal() override { dismiss(); }
     // focusLost can fire from setVisible(false) on macOS; guard prevents double-free.
