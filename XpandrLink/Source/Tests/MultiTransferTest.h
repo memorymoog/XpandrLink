@@ -294,6 +294,26 @@ public:
             panel({ 0x10, 0x02, 0x0A, 0x00, 0x1D, 0x00, 0x05, 0x00, 0x00, 0x00 });   // +5, stops at 63
             expectEquals(r.engine->getCurrentMulti().transpose(1), -2);
             expectEquals(r.engine->getCurrentMulti().volume(5), 63);
+
+            // Individual output: past RIGHT on the panel, from the plugin, and through a save.
+            m = r.engine->getCurrentMulti();
+            m.set(MultiSnapshot::Pan, 2, 6);
+            r.engine->setCurrentMulti(m);
+            panel({ 0x10, 0x02, 0x0B, 0x61, 0x00 });
+            panel({ 0x10, 0x02, 0x0A, 0x00, 0x1A, 0x00, 0x01, 0x00, 0x00, 0x00 });
+            expectEquals(r.engine->getCurrentMulti().pan(2), juce::String("DIR"));
+            r.engine->setMultiSetting(MultiSnapshot::Pan, 4, 7);
+            r.runFor(1000);
+            expectEquals((int)r.synth->liveMulti[16], 7);
+            r.engine->readMulti(true); expect(r.runUntilIdle());
+            const auto kept = r.engine->getCurrentMulti();
+            expectEquals(kept.pan(2), juce::String("DIR"));
+            expectEquals(kept.pan(4), juce::String("DIR"));
+            MultiSnapshot back; juce::String name;
+            expect(MultiSnapshot::fromXml(kept.toXml("OUTS").get(), back, name));
+            expectEquals(back.pan(2), juce::String("DIR"));
+            r.engine->loadMulti(back); expect(r.runUntilIdle());
+            expectEquals((int)r.synth->liveMulti[14], 7);
         }
 
         beginTest("no reply: the read fails cleanly");

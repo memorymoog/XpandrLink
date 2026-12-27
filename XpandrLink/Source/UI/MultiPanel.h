@@ -296,10 +296,11 @@ private:
         }
         else if (s == MultiSnapshot::Pan)
         {
-            c.setRange(0, 6, 1);
+            c.setRange(0, MultiSnapshot::kPanDirect, 1);
+            c.setTooltip("LEFT to RIGHT in the mix, or DIR: only on this voice's own output");
             c.textFromValueFunction = [](double d) { return MultiSnapshot::panName((int)d); };
             c.valueFromTextFunction = [&c](const juce::String& typed) {
-                for (int p = 0; p < 7; ++p)
+                for (int p = 0; p <= MultiSnapshot::kPanDirect; ++p)
                     if (typed.trim().equalsIgnoreCase(MultiSnapshot::panName(p))) return (double)p;
                 return c.getValue();
             };

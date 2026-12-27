@@ -13,7 +13,8 @@
 //
 // Settings layout (58 values, each sent as two 7-bit bytes), established on an Xpander in
 // December 2026; the published spec doesn't document it:
-//    0-5   transpose, voices 1-6      6-11  volume (0-63)      12-17  pan (0=LEFT .. 6=RIGHT)
+//    0-5   transpose, voices 1-6      6-11  volume (0-63)      12-17  pan (0=LEFT .. 6=RIGHT,
+//                                                                7=DIR, own output only)
 //    26-31 control source (8 + MIDI channel)                    50-57  name, ASCII
 // Everything else is carried through untouched.
 struct MultiSnapshot
@@ -50,13 +51,15 @@ struct MultiSnapshot
     int  get(Setting s, int v) const  { return s == Transpose ? transpose(v) : settings[(size_t)(indexOf(s) + v)]; }
     void set(Setting s, int v, int value)
     {
-        const int lo = s == Transpose ? -63 : 0, hi = s == Pan ? 6 : 63;
+        const int lo = s == Transpose ? -63 : 0, hi = s == Pan ? kPanDirect : 63;
         settings[(size_t)(indexOf(s) + v)] = (uint8_t)juce::jlimit(lo, hi, value);
     }
+    // Past RIGHT: out of the mix and on the voice's own output jack (verified on hardware).
+    static constexpr int kPanDirect = 7;
     static juce::String panName(int p)
     {
-        const char* names[] = { "LEFT", "LF2", "LF1", "MID", "RT1", "RT2", "RIGHT" };
-        return p >= 0 && p < 7 ? juce::String(names[p]) : juce::String("?");
+        const char* names[] = { "LEFT", "LF2", "LF1", "MID", "RT1", "RT2", "RIGHT", "DIR" };
+        return p >= 0 && p <= kPanDirect ? juce::String(names[p]) : juce::String("?");
     }
 
     int transpose(int v) const { return (int)(int8_t)settings[(size_t)v]; }
