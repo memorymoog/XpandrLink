@@ -4,6 +4,7 @@
 */
 #pragma once
 #include <JuceHeader.h>
+#include <map>
 #include <vector>
 #include "PatchSysexFile.h"
 
@@ -11,7 +12,7 @@ struct PatchEntry
 {
     juce::String id;              // UUID — stable even if file is renamed
     juce::String name;            // 8-char patch name from SysEx bytes 188-195
-    juce::String description;     // free-text; defaults to source filename (no .syx)
+    juce::StringArray tags;       // lower case, sorted
     juce::File   file;            // absolute path on disk
     bool         favorite     = false;
     bool         isDuplicate  = false; // true if another entry has identical content
@@ -38,27 +39,32 @@ public:
     void       setLibraryRoot(const juce::File& dir);
     juce::File getLibraryRoot() const { return libraryRoot_; }
 
-    // Import a single .syx file: copy to libraryRoot, add to DB. A non-empty
-    // description overrides the default (source filename).
+    // Import a single .syx file: copy to libraryRoot, add to DB.
     // Returns new cache index, or -1 if duplicate / invalid.
-    int importPatch(const juce::File& sourceFile, const juce::String& description = {});
+    int importPatch(const juce::File& sourceFile);
 
     // Import a bank (AllDataDump) file: extract all 399-byte single patches,
-    // write each to libraryRoot/<bankStem>/<name>_NN.syx, add all to DB. A non-empty
-    // description is applied to every extracted patch (default = per-patch filename).
+    // write each to libraryRoot/<bankStem>/<name>_NN.syx, add all to DB.
     // Returns number of patches extracted.
-    int importBankFile(const juce::File& bankFile, const juce::String& description = {});
+    int importBankFile(const juce::File& bankFile);
 
     // Unified import: auto-detects single vs. bank by counting 399-byte patch
     // blocks. Returns number of patches imported (0 on failure).
-    int importFile(const juce::File& sourceFile, const juce::String& description = {});
+    int importFile(const juce::File& sourceFile);
 
     // Number of valid 399-byte single-patch blocks in a file (0 if none) — public so
-    // the UI can decide single vs. bank before prompting for a description.
+    // the UI can tell a single patch from a bank.
     static int patchCountInFile(const juce::File& file) { return PatchSysexFile::countPatchesInFile(file); }
 
-    // Update a patch's free-text description (write-through to DB).
-    void setDescription(int index, const juce::String& description);
+    // ---- Tags ----
+    // "Bass, dark ,bass" -> { "bass", "dark" }
+    static juce::StringArray parseTags(const juce::String& text);
+    void setTags(int index, const juce::StringArray& tags);   // write-through; re-sorts on refresh()
+    // Edit several patches at once: `before` are the tags they were shown as sharing.
+    // Tags taken away or added there change on every patch; its other tags stay.
+    void editTags(const juce::Array<int>& indices, const juce::StringArray& before, const juce::StringArray& after);
+    juce::StringArray commonTags(const juce::Array<int>& indices) const;
+    std::map<juce::String, int> getAllTags() const;           // tag -> number of patches
 
     // Patch names are 8 characters, upper case, on the hardware. All name comparisons use this.
     static juce::String normaliseName(const juce::String& name);
@@ -79,7 +85,9 @@ public:
     const PatchEntry& getPatch(int i) const { return cache_[(size_t)i]; }
 
     // Returns cache indices matching query string and filter.
-    juce::Array<int> search(const juce::String& query, bool favoritesOnly) const;
+    // A patch must have all of `tags`. untaggedOnly shows patches without any instead.
+    juce::Array<int> search(const juce::String& query, bool favoritesOnly,
+                            const juce::StringArray& tags = {}, bool untaggedOnly = false) const;
 
     // Write-through mutations
     void toggleFavorite(int index);
@@ -89,7 +97,7 @@ public:
     void removeDuplicates();             // removes all entries with isDuplicate==true
 
     // Display sort order for the in-memory cache (search() returns indices in this order).
-    enum class SortMode { Name, DateAdded, Description };
+    enum class SortMode { Name, DateAdded, Tags };
     void     setSortMode(SortMode m);
     SortMode getSortMode() const { return sortMode_; }
 
@@ -111,7 +119,7 @@ private:
 
     // Insert a new row; refresh() is NOT called — caller is responsible.
     bool insertRow(const juce::String& id, const juce::String& name,
-                   const juce::File& file, const juce::String& description);
+                   const juce::File& file);
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(PatchLibrary)
 };

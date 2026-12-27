@@ -38,10 +38,13 @@ PatchBrowserPanel::PatchBrowserPanel(PatchLibrary& library, MidiEngine& engine)
     btnAll_.onClick = [this] { setShowFavoritesOnly(false); };
     btnFav_.onClick = [this] { setShowFavoritesOnly(true); };
 
-    // Sort cycle button — Name → Date → Description → Name
+    // Sort cycle button — Name → Date → Tags → Name
     setupFilterBtn(btnSort_, "Name");
     btnSort_.onClick = [this] { cycleSort(); };
     updateSortButtonLabel();
+
+    setupFilterBtn(btnTags_, "TAGS");
+    btnTags_.onClick = [this] { showTagFilterMenu(); };
 
     // List box — keyboard navigation built-in; selectedRowsChanged hooks auto-load
     listBox_.setModel(this);
@@ -58,6 +61,7 @@ PatchBrowserPanel::PatchBrowserPanel(PatchLibrary& library, MidiEngine& engine)
     setupActionBtn(btnSave_,       "Save");
     setupActionBtn(btnSaveAs_,     "Save As");
     setupActionBtn(btnRename_,     "Rename");
+    setupActionBtn(btnTag_,        "Tag");
     setupActionBtn(btnRemove_,     "Remove");
     setupActionBtn(btnRemoveDupes_, "Dedupe");
     setupActionBtn(btnStore_,      "Store");
@@ -66,6 +70,7 @@ PatchBrowserPanel::PatchBrowserPanel(PatchLibrary& library, MidiEngine& engine)
     btnSave_.onClick        = [this] { doSaveCurrent(); };
     btnSaveAs_.onClick      = [this] { doSaveAs(); };
     btnRename_.onClick      = [this] { doRename(); };
+    btnTag_.onClick         = [this] { doEditTags(selectedLibraryIndices()); };
     btnRemove_.onClick      = [this] { doRemove(); };
     btnStore_.onClick       = [this] { doStore(); };
     btnRemoveDupes_.onClick = [this] {
@@ -177,6 +182,8 @@ void PatchBrowserPanel::resized()
     header.removeFromRight(3);
     btnAll_.setBounds(header.removeFromRight(36));
     header.removeFromRight(3);
+    btnTags_.setBounds(header.removeFromRight(72));
+    header.removeFromRight(3);
     btnSort_.setBounds(header.removeFromRight(46));
     header.removeFromRight(5);
     btnPrev_.setBounds(header.removeFromLeft(28));
@@ -194,14 +201,15 @@ void PatchBrowserPanel::resized()
     statusBot.removeFromLeft(4);
     folderLabel_.setBounds(statusBot.reduced(0, 2));
 
-    // Footer — seven buttons share the width evenly.
+    // Footer — eight buttons share the width evenly.
     auto footer = r.removeFromBottom(kFooterH).reduced(4, 3);
-    const int nBtns = 7, btnGap = 4;
+    const int nBtns = 8, btnGap = 4;
     int bw = (footer.getWidth() - (nBtns - 1) * btnGap) / nBtns;
     btnImport_.setBounds     (footer.removeFromLeft(bw)); footer.removeFromLeft(btnGap);
     btnSave_.setBounds       (footer.removeFromLeft(bw)); footer.removeFromLeft(btnGap);
     btnSaveAs_.setBounds     (footer.removeFromLeft(bw)); footer.removeFromLeft(btnGap);
     btnRename_.setBounds     (footer.removeFromLeft(bw)); footer.removeFromLeft(btnGap);
+    btnTag_.setBounds        (footer.removeFromLeft(bw)); footer.removeFromLeft(btnGap);
     btnRemove_.setBounds     (footer.removeFromLeft(bw)); footer.removeFromLeft(btnGap);
     btnRemoveDupes_.setBounds(footer.removeFromLeft(bw)); footer.removeFromLeft(btnGap);
     btnStore_.setBounds(footer);
@@ -274,13 +282,10 @@ void PatchBrowserPanel::paintListBoxItem(int row, juce::Graphics& g, int width, 
                    juce::Justification::centredRight, false);
     }
 
-    // Description — readable size, close to the patch-name size
+    // Tags
     g.setFont(juce::Font(juce::FontOptions(13.5f)));
-    g.setColour(isSelected ? juce::Colour(0xff99ccdd) : juce::Colour(0xff8aa0a0));
-    juce::String desc = e.description.isNotEmpty()
-                          ? e.description
-                          : e.file.getParentDirectory().getFileName();
-    g.drawText(desc, 184, 0, width - 188 - (dateW > 0 ? dateW + 8 : 0), height,
+    g.setColour(isSelected ? juce::Colours::white : juce::Colour(0xff55afd2));
+    g.drawText(e.tags.joinIntoString(", "), 184, 0, width - 188 - (dateW > 0 ? dateW + 8 : 0), height,
                juce::Justification::centredLeft, true);
 }
 
@@ -312,8 +317,8 @@ void PatchBrowserPanel::listBoxItemClicked(int row, const juce::MouseEvent& e)
 void PatchBrowserPanel::listBoxItemDoubleClicked(int row, const juce::MouseEvent& e)
 {
     if (row < 0 || row >= (int)filteredIndices_.size()) return;
-    // Double-click on the description column edits the description; elsewhere loads.
-    if (e.x >= 184) { doEditDescription(row); return; }
+    // Double-click on the tags column edits them; elsewhere loads.
+    if (e.x >= 184) { doEditTags({ filteredIndices_[row] }); return; }
     loadPatch(filteredIndices_[row]);
     ++loadGeneration_;
 }
@@ -415,7 +420,13 @@ void PatchBrowserPanel::setSelectedRow(int row)
 
 void PatchBrowserPanel::applyFilter()
 {
-    filteredIndices_ = library_.search(searchBox_.getText(), showFavoritesOnly_);
+    // A tag that no patch has any more can't be filtered on (or switched off again).
+    const auto known = library_.getAllTags();
+    for (int i = tagFilter_.size(); --i >= 0;)
+        if (known.count(tagFilter_[i]) == 0) tagFilter_.remove(i);
+    updateTagFilterButton();
+
+    filteredIndices_ = library_.search(searchBox_.getText(), showFavoritesOnly_, tagFilter_, untaggedOnly_);
     // Follow the selected patch to its new row. If this list doesn't have it, nothing is
     // selected; selectedId_ is kept, so clearing a search brings the highlight back.
     selectedRow_ = -1;
@@ -435,6 +446,7 @@ void PatchBrowserPanel::applyFilter()
     for (int i = 0; i < total; ++i)
         if (library_.getPatch(i).isDuplicate) ++dupes;
     juce::String status = juce::String(total) + " patch" + (total != 1 ? "es" : "");
+    if ((int)filteredIndices_.size() != total) status = juce::String(filteredIndices_.size()) + " of " + status;
     if (dupes > 0) status += " \xc2\xb7 " + juce::String(dupes) + " duplicate" + (dupes != 1 ? "s" : "");
     statusLabel_.setText(status, juce::dontSendNotification);
 }
@@ -444,6 +456,7 @@ void PatchBrowserPanel::updateActionButtons()
     bool hasSelection = (selectedRow_ >= 0 && selectedRow_ < (int)filteredIndices_.size());
     int  numSelected  = listBox_.getSelectedRows().size();
     btnRename_.setEnabled(numSelected == 1 || hasSelection);  // rename targets a single patch
+    btnTag_.setEnabled(numSelected > 0 || hasSelection);
     btnRemove_.setEnabled(numSelected > 0 || hasSelection);   // remove supports multi-select
     btnPrev_.setEnabled(hasSelection && selectedRow_ > 0);
     btnNext_.setEnabled(hasSelection && selectedRow_ < (int)filteredIndices_.size() - 1);

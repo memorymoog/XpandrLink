@@ -8,6 +8,7 @@
 #include "MultiTransferTest.h"
 #include "EditorStateTest.h"
 #include "../UI/PatchBrowserPanel.h"
+#include "../../ThirdParty/sqlite/sqlite3.h"
 
 class PatchBrowserPlaceTest : public juce::UnitTest
 {
@@ -96,6 +97,65 @@ public:
             search->setText("", true);    EditorStateTest::pump(300);
             expectEquals(selected(), juce::String("QZ58"));
             expectEquals(loads, 2);
+
+            beginTest("tags: parse, edit several patches, filter, search, persist");
+            expect(PatchLibrary::parseTags(" Bass, dark ;bass,, ") == juce::StringArray({ "bass", "dark" }));
+            lib.setTags(indexOf("QZ02"), { "Bass", "dark" });
+            lib.setTags(indexOf("QZ03"), { "bass", "qzpluck" });
+            juce::Array<int> both { indexOf("QZ02"), indexOf("QZ03") };
+            expect(lib.commonTags(both) == juce::StringArray({ "bass" }));
+            lib.editTags(both, { "bass" }, { "qzlow" });       // swap the shared tag, keep the others
+            expect(lib.getPatch(indexOf("QZ02")).tags == juce::StringArray({ "dark", "qzlow" }));
+            expect(lib.getPatch(indexOf("QZ03")).tags == juce::StringArray({ "qzlow", "qzpluck" }));
+
+            panel.setShowFavoritesOnly(false);
+            panel.setTagFilter({ "qzlow" });
+            expectEquals(panel.getNumRows(), 2);
+            panel.setTagFilter({ "qzlow", "qzpluck" });
+            expectEquals(panel.getNumRows(), 1, "several tags narrow it down");
+            panel.setTagFilter({ "qzlow" });
+            panel.setShowFavoritesOnly(true);
+            expectEquals(panel.getNumRows(), 1, "combines with FAV: QZ02 only");
+            panel.setShowFavoritesOnly(false);
+            panel.setTagFilter({}, true);
+            expectEquals(rowOf("QZ02"), -1);
+            expect(rowOf("QZ04") >= 0);
+            panel.setTagFilter({});
+            search->setText("qzplu", true); EditorStateTest::pump(50);
+            expectEquals(panel.getNumRows(), 1, "the search box finds tags too");
+            search->setText("", true); EditorStateTest::pump(50);
+
+            // Saving over a patch, renaming it and reopening the library all keep its tags.
+            const auto bytes = MultiTransferTest::makePatch("QZ03", 99);
+            expect(lib.saveCurrentPatch(bytes, "QZ03") >= 0);
+            lib.renamePatch(indexOf("QZ03"), "QZ3X");
+            PatchLibrary again; again.open();
+            bool found = false;
+            for (int i = 0; i < again.getNumPatches(); ++i)
+                if (again.getPatch(i).name.trim() == "QZ3X")
+                    found = again.getPatch(i).tags == juce::StringArray({ "qzlow", "qzpluck" });
+            expect(found);
+
+            // A library from before tags: its descriptions go, everything else stays.
+            sqlite3* db = nullptr;
+            auto sql = [&](const char* s) { return sqlite3_exec(db, s, nullptr, nullptr, nullptr) == SQLITE_OK; };
+            expect(sqlite3_open(PatchLibrary::defaultDbFile().getFullPathName().toRawUTF8(), &db) == SQLITE_OK);
+            expect(sql("ALTER TABLE patches ADD COLUMN description TEXT NOT NULL DEFAULT 'old';"));
+            sqlite3_close(db);
+            PatchLibrary upgraded; upgraded.open();
+            expectEquals(upgraded.getNumPatches(), lib.getNumPatches());
+            sqlite3_open(PatchLibrary::defaultDbFile().getFullPathName().toRawUTF8(), &db);
+            expect(!sql("SELECT description FROM patches;"), "column removed");
+            expect(sql("SELECT tags, favorite FROM patches;"));
+            sqlite3_close(db);
+
+            // A tag nobody has any more must not leave the list stuck empty.
+            panel.setTagFilter({ "qzpluck" });
+            juce::Array<int> one { indexOf("QZ3X") };
+            lib.editTags(one, { "qzpluck" }, {});
+            panel.refresh();
+            expect(panel.getTagFilter().isEmpty());
+            expect(panel.getNumRows() >= 60);
         }
 
         juce::Array<int> added;

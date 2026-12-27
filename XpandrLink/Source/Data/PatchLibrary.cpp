@@ -81,8 +81,9 @@ void PatchLibrary::open()
     if (err) { juce::Logger::writeToLog("PatchLibrary DDL: " + juce::String(err)); sqlite3_free(err); }
 
     // Migrations: ADD COLUMN is idempotent (SQLite ignores "duplicate column" error).
+    // Tags replaced the free-text description. Fails harmlessly once the column is gone.
     sqlite3_exec(impl_->db,
-        "ALTER TABLE patches ADD COLUMN description TEXT NOT NULL DEFAULT '';",
+        "ALTER TABLE patches DROP COLUMN description;",
         nullptr, nullptr, nullptr);
     sqlite3_exec(impl_->db,
         "ALTER TABLE patches ADD COLUMN content_hash TEXT NOT NULL DEFAULT '';",
@@ -150,7 +151,7 @@ void PatchLibrary::refresh()
 
     sqlite3_stmt* stmt = nullptr;
     if (sqlite3_prepare_v2(impl_->db,
-            "SELECT id, name, file, favorite, date_added, description, content_hash"
+            "SELECT id, name, file, favorite, date_added, content_hash, tags"
             " FROM patches ORDER BY name;",
             -1, &stmt, nullptr) != SQLITE_OK)
         return;
@@ -163,10 +164,10 @@ void PatchLibrary::refresh()
         e.file        = juce::File(juce::String::fromUTF8((const char*)sqlite3_column_text(stmt, 2)));
         e.favorite    = sqlite3_column_int(stmt, 3) != 0;
         e.dateAdded   = sqlite3_column_int64(stmt, 4);
-        if (auto* d = (const char*)sqlite3_column_text(stmt, 5))
-            e.description = juce::String::fromUTF8(d);
-        if (auto* h = (const char*)sqlite3_column_text(stmt, 6))
+        if (auto* h = (const char*)sqlite3_column_text(stmt, 5))
             e.contentHash = juce::String::fromUTF8(h);
+        if (auto* g = (const char*)sqlite3_column_text(stmt, 6))
+            e.tags = parseTags(juce::String::fromUTF8(g));
         cache_.push_back(e);
     }
     sqlite3_finalize(stmt);
@@ -224,10 +225,13 @@ void PatchLibrary::applySort()
                 [](const PatchEntry& a, const PatchEntry& b)
                 { return a.dateAdded > b.dateAdded; });
             break;
-        case SortMode::Description:
+        case SortMode::Tags:        // untagged last
             std::stable_sort(cache_.begin(), cache_.end(),
                 [](const PatchEntry& a, const PatchEntry& b)
-                { return a.description.compareIgnoreCase(b.description) < 0; });
+                {
+                    if (a.tags.isEmpty() != b.tags.isEmpty()) return b.tags.isEmpty();
+                    return a.tags.joinIntoString(",").compareIgnoreCase(b.tags.joinIntoString(",")) < 0;
+                });
             break;
     }
 }
@@ -241,7 +245,8 @@ void PatchLibrary::setSortMode(SortMode m)
 // ---------------------------------------------------------------------------
 // search
 // ---------------------------------------------------------------------------
-juce::Array<int> PatchLibrary::search(const juce::String& query, bool favoritesOnly) const
+juce::Array<int> PatchLibrary::search(const juce::String& query, bool favoritesOnly,
+                                      const juce::StringArray& tags, bool untaggedOnly) const
 {
     juce::Array<int> result;
     juce::String q = query.toUpperCase().trim();
@@ -249,8 +254,12 @@ juce::Array<int> PatchLibrary::search(const juce::String& query, bool favoritesO
     {
         const auto& e = cache_[(size_t)i];
         if (favoritesOnly && !e.favorite) continue;
+        if (untaggedOnly && !e.tags.isEmpty()) continue;
+        if (!std::all_of(tags.begin(), tags.end(), [&e](const juce::String& tag) { return e.tags.contains(tag, true); }))
+            continue;
         if (q.isNotEmpty()
             && !e.name.toUpperCase().contains(q)
+            && !e.tags.joinIntoString(",").toUpperCase().contains(q)
             && !e.file.getParentDirectory().getFileName().toUpperCase().contains(q))
             continue;
         result.add(i);
@@ -261,7 +270,7 @@ juce::Array<int> PatchLibrary::search(const juce::String& query, bool favoritesO
 // ---------------------------------------------------------------------------
 // importPatch — copy single .syx and add to DB
 // ---------------------------------------------------------------------------
-int PatchLibrary::importPatch(const juce::File& sourceFile, const juce::String& description)
+int PatchLibrary::importPatch(const juce::File& sourceFile)
 {
     if (!sourceFile.existsAsFile() || sourceFile.getSize() < 399)
         return -1;
@@ -291,11 +300,8 @@ int PatchLibrary::importPatch(const juce::File& sourceFile, const juce::String& 
     juce::File dest = PatchSysexFile::safeCopyToDir(sourceFile, libraryRoot_, stem);
     if (dest == juce::File{}) return -1;
 
-    // Description: caller-supplied if non-empty, else source filename base (without .syx).
-    juce::String desc = description.isNotEmpty() ? description
-                                                 : sourceFile.getFileNameWithoutExtension();
     juce::String id = juce::Uuid().toString();
-    if (!insertRow(id, name.isEmpty() ? dest.getFileNameWithoutExtension() : name, dest, desc))
+    if (!insertRow(id, name.isEmpty() ? dest.getFileNameWithoutExtension() : name, dest))
         return -1;
 
     refresh();
@@ -309,7 +315,7 @@ int PatchLibrary::importPatch(const juce::File& sourceFile, const juce::String& 
 // ---------------------------------------------------------------------------
 // importBankFile — extract all patches from an AllDataDump
 // ---------------------------------------------------------------------------
-int PatchLibrary::importBankFile(const juce::File& bankFile, const juce::String& description)
+int PatchLibrary::importBankFile(const juce::File& bankFile)
 {
     auto patches = PatchSysexFile::extractPatchesFromBank(bankFile);
     if (patches.empty()) return 0;
@@ -337,12 +343,8 @@ int PatchLibrary::importBankFile(const juce::File& bankFile, const juce::String&
         tempFile.deleteFile();
         if (dest == juce::File{}) continue;
 
-        // Description: caller-supplied (applied to every patch in the bank) if non-empty,
-        // else the extracted patch's filename base (e.g. NAME_01).
-        juce::String desc = description.isNotEmpty() ? description
-                                                     : dest.getFileNameWithoutExtension();
         juce::String id = juce::Uuid().toString();
-        if (insertRow(id, name.isEmpty() ? dest.getFileNameWithoutExtension() : name, dest, desc))
+        if (insertRow(id, name.isEmpty() ? dest.getFileNameWithoutExtension() : name, dest))
             ++count;
     }
 
@@ -353,12 +355,12 @@ int PatchLibrary::importBankFile(const juce::File& bankFile, const juce::String&
 // ---------------------------------------------------------------------------
 // importFile — auto-detect single vs bank
 // ---------------------------------------------------------------------------
-int PatchLibrary::importFile(const juce::File& sourceFile, const juce::String& description)
+int PatchLibrary::importFile(const juce::File& sourceFile)
 {
     int n = PatchSysexFile::countPatchesInFile(sourceFile);
     if (n <= 0) return 0;
-    if (n == 1) return importPatch(sourceFile, description) >= 0 ? 1 : 0;
-    return importBankFile(sourceFile, description);
+    if (n == 1) return importPatch(sourceFile) >= 0 ? 1 : 0;
+    return importBankFile(sourceFile);
 }
 
 // ---------------------------------------------------------------------------
@@ -456,7 +458,7 @@ int PatchLibrary::saveCurrentPatch(const std::vector<uint8_t>& sysex399, const j
     if (dest == juce::File{}) return -1;
 
     juce::String id = juce::Uuid().toString();
-    if (!insertRow(id, useName, dest, useName)) return -1;
+    if (!insertRow(id, useName, dest)) return -1;
 
     refresh();
     for (int i = 0; i < (int)cache_.size(); ++i)
@@ -618,13 +620,13 @@ void PatchLibrary::removeDuplicates()
 // ---------------------------------------------------------------------------
 
 bool PatchLibrary::insertRow(const juce::String& id, const juce::String& name,
-                              const juce::File& file, const juce::String& description)
+                              const juce::File& file)
 {
     if (!impl_->db) return false;
     sqlite3_stmt* stmt = nullptr;
     const char* sql =
-        "INSERT OR IGNORE INTO patches (id, name, file, favorite, date_added, description, content_hash)"
-        " VALUES (?, ?, ?, 0, ?, ?, ?);";
+        "INSERT OR IGNORE INTO patches (id, name, file, favorite, date_added, content_hash)"
+        " VALUES (?, ?, ?, 0, ?, ?);";
     if (sqlite3_prepare_v2(impl_->db, sql, -1, &stmt, nullptr) != SQLITE_OK) return false;
 
     auto fp = file.getFullPathName();
@@ -634,28 +636,74 @@ bool PatchLibrary::insertRow(const juce::String& id, const juce::String& name,
     sqlite3_bind_text(stmt, 2, name.toRawUTF8(),        -1, SQLITE_TRANSIENT);
     sqlite3_bind_text(stmt, 3, fp.toRawUTF8(),          -1, SQLITE_TRANSIENT);
     sqlite3_bind_int64(stmt, 4, now);
-    sqlite3_bind_text(stmt, 5, description.toRawUTF8(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(stmt, 6, hash.toRawUTF8(),        -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 5, hash.toRawUTF8(),        -1, SQLITE_TRANSIENT);
     bool ok = (sqlite3_step(stmt) == SQLITE_DONE);
     sqlite3_finalize(stmt);
     return ok;
 }
 
-void PatchLibrary::setDescription(int index, const juce::String& description)
+// ---------------------------------------------------------------------------
+// Tags
+// ---------------------------------------------------------------------------
+juce::StringArray PatchLibrary::parseTags(const juce::String& text)
+{
+    auto tags = juce::StringArray::fromTokens(text.toLowerCase(), ",;", {});
+    tags.trim();
+    tags.removeEmptyStrings();
+    tags.removeDuplicates(true);
+    tags.sort(true);
+    return tags;
+}
+
+void PatchLibrary::setTags(int index, const juce::StringArray& tags)
 {
     if (index < 0 || index >= (int)cache_.size() || !impl_->db) return;
-    cache_[(size_t)index].description = description;
+    auto& e = cache_[(size_t)index];
+    e.tags = parseTags(tags.joinIntoString(","));
 
     sqlite3_stmt* stmt = nullptr;
-    if (sqlite3_prepare_v2(impl_->db,
-            "UPDATE patches SET description=? WHERE id=?;",
-            -1, &stmt, nullptr) == SQLITE_OK)
+    if (sqlite3_prepare_v2(impl_->db, "UPDATE patches SET tags=? WHERE id=?;", -1, &stmt, nullptr) == SQLITE_OK)
     {
-        auto id = cache_[(size_t)index].id;
-        sqlite3_bind_text(stmt, 1, description.toRawUTF8(), -1, SQLITE_TRANSIENT);
-        sqlite3_bind_text(stmt, 2, id.toRawUTF8(),          -1, SQLITE_TRANSIENT);
+        const auto joined = e.tags.joinIntoString(",");
+        sqlite3_bind_text(stmt, 1, joined.toRawUTF8(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(stmt, 2, e.id.toRawUTF8(),   -1, SQLITE_TRANSIENT);
         sqlite3_step(stmt);
         sqlite3_finalize(stmt);
     }
 }
 
+juce::StringArray PatchLibrary::commonTags(const juce::Array<int>& indices) const
+{
+    juce::StringArray common;
+    for (int i = 0; i < indices.size(); ++i)
+    {
+        const auto& tags = cache_[(size_t)indices[i]].tags;
+        if (i == 0) { common = tags; continue; }
+        for (int k = common.size(); --k >= 0;)
+            if (!tags.contains(common[k], true)) common.remove(k);
+    }
+    return common;
+}
+
+void PatchLibrary::editTags(const juce::Array<int>& indices, const juce::StringArray& before,
+                            const juce::StringArray& after)
+{
+    for (int i : indices)
+    {
+        if (i < 0 || i >= (int)cache_.size()) continue;
+        auto tags = cache_[(size_t)i].tags;
+        for (const auto& tag : before)
+            if (!after.contains(tag, true)) tags.removeString(tag, true);
+        tags.addArray(after);
+        setTags(i, tags);
+    }
+    refresh();
+}
+
+std::map<juce::String, int> PatchLibrary::getAllTags() const
+{
+    std::map<juce::String, int> all;
+    for (const auto& e : cache_)
+        for (const auto& tag : e.tags) ++all[tag];
+    return all;
+}

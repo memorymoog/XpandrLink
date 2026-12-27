@@ -47,6 +47,10 @@ public:
     // this value itself, only renders what it's told.
     void setShowFavoritesOnly(bool showFavoritesOnly);
 
+    // Show only patches that have all of these tags, or only those without any.
+    void setTagFilter(const juce::StringArray& tags, bool untaggedOnly = false);
+    juce::StringArray getTagFilter() const { return tagFilter_; }
+
     // ---- Component overrides ------------------------------------------------
     void visibilityChanged() override;
     void paint(juce::Graphics& g) override;
@@ -76,15 +80,17 @@ private:
 
     juce::TextButton  btnPrev_, btnNext_;
     juce::TextEditor  searchBox_;
-    juce::TextButton  btnAll_, btnFav_, btnSort_, btnClose_;
+    juce::TextButton  btnAll_, btnFav_, btnSort_, btnTags_, btnClose_;
     juce::ListBox     listBox_;
-    juce::TextButton  btnImport_, btnSave_, btnSaveAs_, btnRename_, btnRemove_, btnRemoveDupes_, btnStore_;
+    juce::TextButton  btnImport_, btnSave_, btnSaveAs_, btnRename_, btnRemove_, btnRemoveDupes_, btnStore_, btnTag_;
     juce::Label       statusLabel_;
     juce::TextButton  btnFolder_;
     juce::Label       folderLabel_;
 
     juce::Array<int>  filteredIndices_;
     bool              showFavoritesOnly_ = false;
+    juce::StringArray tagFilter_;               // patches must have all of these
+    bool              untaggedOnly_      = false;
     int               selectedRow_       = -1;
     juce::String      selectedId_;              // the patch itself; rows move when the list changes
 
@@ -118,16 +124,20 @@ private:
     void importFiles(const juce::Array<juce::File>& files);
     void doSaveCurrent();
     void doSaveAs();
-    void promptSaveAs(const juce::String& suggested);
-    void confirmReplace(const juce::String& name);
-    void saveCopyAs(const juce::String& newName);
+    void promptSaveAs(const juce::String& suggested, const juce::StringArray& tags);
+    void confirmReplace(const juce::String& name, const juce::StringArray& tags);
+    void saveCopyAs(const juce::String& newName, const juce::StringArray& tags);
     void doRename();
     void doRemove();
     void doStore();
     void confirmAndStore(int slot);
     void cycleSort();
     void updateSortButtonLabel();
-    void doEditDescription(int row);
+    void doEditTags(juce::Array<int> libIdxs);
+    juce::Array<int> selectedLibraryIndices() const;
+    juce::StringArray currentPatchTags() const;
+    void showTagFilterMenu();
+    void updateTagFilterButton();
     void updateFolderLabel();
     void doChooseFolder();
 

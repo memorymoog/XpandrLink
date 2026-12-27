@@ -6,6 +6,7 @@
   (BUG-23, BUG-28 both lived in this exact area historically).
 */
 #include "PatchBrowserPanel.h"
+#include "TagEntry.h"
 
 void PatchBrowserPanel::doImport()
 {
@@ -24,8 +25,8 @@ void PatchBrowserPanel::doImport()
         });
 }
 
-// Import everything that was selected in one go, with no per-file dialogs. Descriptions
-// default to the file name and can be edited afterwards, once a patch has been heard.
+// Import everything that was selected in one go, with no per-file dialogs. Patches
+// can be tagged afterwards, several at once.
 void PatchBrowserPanel::importFiles(const juce::Array<juce::File>& files)
 {
     if (files.isEmpty()) return;   // file chooser was cancelled
@@ -33,7 +34,7 @@ void PatchBrowserPanel::importFiles(const juce::Array<juce::File>& files)
     int patches = 0, failed = 0;
     for (const auto& f : files)
     {
-        const int added = library_.importFile(f, f.getFileNameWithoutExtension());
+        const int added = library_.importFile(f);
         if (added > 0) patches += added; else ++failed;
     }
 
@@ -50,6 +51,11 @@ void PatchBrowserPanel::doSaveCurrent()
     if (!getCurrentSysex) return;
     auto sysex = getCurrentSysex();
     juce::String name = getCurrentPatchName ? getCurrentPatchName() : "UNTITLED";
+    if (library_.findByName(name) < 0)      // new to the library: confirm the name, offer tags
+    {
+        promptSaveAs(PatchLibrary::normaliseName(name), {});
+        return;
+    }
     int idx = library_.saveCurrentPatch(sysex, name);
     if (idx >= 0) {
         applyFilter();
@@ -66,33 +72,37 @@ void PatchBrowserPanel::doSaveCurrent()
 void PatchBrowserPanel::doSaveAs()
 {
     if (!getCurrentSysex) return;
-    promptSaveAs(library_.suggestUniqueName(getCurrentPatchName ? getCurrentPatchName() : "UNTITLED"));
+    promptSaveAs(library_.suggestUniqueName(getCurrentPatchName ? getCurrentPatchName() : "UNTITLED"),
+                 currentPatchTags());      // a copy usually is the same kind of sound
 }
 
-void PatchBrowserPanel::promptSaveAs(const juce::String& suggested)
+void PatchBrowserPanel::promptSaveAs(const juce::String& suggested, const juce::StringArray& tags)
 {
     auto* alert = new juce::AlertWindow("Save As",
-                                        "Save the current patch as a new copy.\n"
+                                        "Save the current patch in the library.\n"
                                         "The Xpander allows 8 characters.",
                                         juce::MessageBoxIconType::NoIcon);
     alert->addTextEditor("name", suggested, "Name:");
     // Stop typing at 8 characters rather than silently cutting the name down later.
     if (auto* ed = alert->getTextEditor("name")) ed->setInputRestrictions(8);
+    auto tagEntry = std::make_shared<TagEntry>(tags, library_.getAllTags());
+    alert->addCustomComponent(tagEntry.get());
     alert->addButton("Save",   1, juce::KeyPress(juce::KeyPress::returnKey));
     alert->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
 
     juce::Component::SafePointer<PatchBrowserPanel> safe(this);
     alert->enterModalState(true,
-        juce::ModalCallbackFunction::create([safe, alert](int result) {
+        juce::ModalCallbackFunction::create([safe, alert, tagEntry](int result) {
             const auto newName = PatchLibrary::normaliseName(alert->getTextEditorContents("name"));
+            const auto newTags = tagEntry->getTags();
             delete alert;
             if (!safe || result != 1 || newName.isEmpty()) return;
-            if (safe->library_.findByName(newName) >= 0) safe->confirmReplace(newName);
-            else                                         safe->saveCopyAs(newName);
+            if (safe->library_.findByName(newName) >= 0) safe->confirmReplace(newName, newTags);
+            else                                         safe->saveCopyAs(newName, newTags);
         }), true);
 }
 
-void PatchBrowserPanel::confirmReplace(const juce::String& name)
+void PatchBrowserPanel::confirmReplace(const juce::String& name, const juce::StringArray& tags)
 {
     auto* alert = new juce::AlertWindow("Replace Patch?",
                                         "The library already has a patch named \"" + name + "\".\n"
@@ -104,15 +114,15 @@ void PatchBrowserPanel::confirmReplace(const juce::String& name)
 
     juce::Component::SafePointer<PatchBrowserPanel> safe(this);
     alert->enterModalState(true,
-        juce::ModalCallbackFunction::create([safe, alert, name](int result) {
+        juce::ModalCallbackFunction::create([safe, alert, name, tags](int result) {
             delete alert;
             if (!safe) return;
-            if (result == 1)      safe->saveCopyAs(name);
-            else if (result == 2) safe->promptSaveAs(safe->library_.suggestUniqueName(name));
+            if (result == 1)      safe->saveCopyAs(name, tags);
+            else if (result == 2) safe->promptSaveAs(safe->library_.suggestUniqueName(name), tags);
         }), true);
 }
 
-void PatchBrowserPanel::saveCopyAs(const juce::String& newName)
+void PatchBrowserPanel::saveCopyAs(const juce::String& newName, const juce::StringArray& tags)
 {
     if (!getCurrentSysex) return;
     const int idx = library_.saveCurrentPatch(getCurrentSysex(), newName);
@@ -122,6 +132,11 @@ void PatchBrowserPanel::saveCopyAs(const juce::String& newName)
         return;
     }
     const juce::String savedName = library_.getPatch(idx).name;
+    if (!tags.isEmpty())        // left empty, a replaced patch keeps the tags it had
+    {
+        library_.setTags(idx, tags);
+        library_.refresh();
+    }
     applyFilter();
     // Adopt the new name in the editor — the patch buffer is now this copy.
     if (onPatchRenamed) onPatchRenamed(newName);
@@ -159,7 +174,7 @@ void PatchBrowserPanel::doRename()
         }), true);
 }
 
-void PatchBrowserPanel::doRemove()
+juce::Array<int> PatchBrowserPanel::selectedLibraryIndices() const
 {
     // Collect every selected row (multi-select); fall back to the single tracked row.
     juce::Array<int> libIdxs;
@@ -172,6 +187,12 @@ void PatchBrowserPanel::doRemove()
     }
     if (libIdxs.isEmpty() && selectedRow_ >= 0 && selectedRow_ < (int)filteredIndices_.size())
         libIdxs.add(filteredIndices_[selectedRow_]);
+    return libIdxs;
+}
+
+void PatchBrowserPanel::doRemove()
+{
+    const auto libIdxs = selectedLibraryIndices();
     if (libIdxs.isEmpty()) return;
 
     int n = libIdxs.size();
@@ -279,7 +300,7 @@ void PatchBrowserPanel::cycleSort()
     using SM = PatchLibrary::SortMode;
     SM m = library_.getSortMode();
     m = (m == SM::Name)      ? SM::DateAdded
-      : (m == SM::DateAdded) ? SM::Description
+      : (m == SM::DateAdded) ? SM::Tags
                              : SM::Name;
     library_.setSortMode(m);
     updateSortButtonLabel();
@@ -294,34 +315,92 @@ void PatchBrowserPanel::updateSortButtonLabel()
     {
         case PatchLibrary::SortMode::Name:        btnSort_.setButtonText("Name"); break;
         case PatchLibrary::SortMode::DateAdded:   btnSort_.setButtonText("Date"); break;
-        case PatchLibrary::SortMode::Description: btnSort_.setButtonText("Desc"); break;
+        case PatchLibrary::SortMode::Tags:        btnSort_.setButtonText("Tags"); break;
     }
 }
 
-void PatchBrowserPanel::doEditDescription(int row)
+juce::StringArray PatchBrowserPanel::currentPatchTags() const
 {
-    if (row < 0 || row >= (int)filteredIndices_.size()) return;
-    int libIdx = filteredIndices_[row];
-    const auto& entry = library_.getPatch(libIdx);
+    const int i = getCurrentPatchName ? library_.findByName(getCurrentPatchName()) : -1;
+    return i >= 0 ? library_.getPatch(i).tags : juce::StringArray();
+}
 
-    auto* alert = new juce::AlertWindow("Edit Description",
-                                        "Description for " + entry.name + ":",
-                                        juce::MessageBoxIconType::NoIcon);
-    alert->addTextEditor("desc", entry.description, "Description:");
+// One patch, or all selected ones: then the tags they share are shown, and what is added or
+// taken away applies to every one of them.
+void PatchBrowserPanel::doEditTags(juce::Array<int> libIdxs)
+{
+    if (libIdxs.isEmpty()) return;
+    const auto before = library_.commonTags(libIdxs);
+    const auto& first = library_.getPatch(libIdxs[0]);
+
+    juce::String message;
+    if (libIdxs.size() > 1)
+        message = juce::String(libIdxs.size()) + " patches selected. Tags they all share are shown; "
+                  "their other tags stay as they are.";
+    else
+        message = first.name;
+
+    juce::StringArray ids;      // rows can be renumbered while the dialog is open
+    for (int i : libIdxs) ids.add(library_.getPatch(i).id);
+
+    auto* alert = new juce::AlertWindow("Tags", message, juce::MessageBoxIconType::NoIcon);
+    auto tagEntry = std::make_shared<TagEntry>(before, library_.getAllTags());
+    alert->addCustomComponent(tagEntry.get());
     alert->addButton("OK",     1, juce::KeyPress(juce::KeyPress::returnKey));
     alert->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
 
     juce::Component::SafePointer<PatchBrowserPanel> safe(this);
     alert->enterModalState(true,
-        juce::ModalCallbackFunction::create([safe, libIdx, alert](int result) {
-            if (!safe) return;
-            if (result == 1) {
-                safe->library_.setDescription(libIdx, alert->getTextEditorContents("desc"));
-                safe->applyFilter();
-                safe->statusLabel_.setText("Description updated", juce::dontSendNotification);
-            }
+        juce::ModalCallbackFunction::create([safe, ids, before, tagEntry, alert](int result) {
             delete alert;
+            if (!safe || result != 1) return;
+            juce::Array<int> now;
+            for (int i = 0; i < safe->library_.getNumPatches(); ++i)
+                if (ids.contains(safe->library_.getPatch(i).id)) now.add(i);
+            safe->library_.editTags(now, before, tagEntry->getTags());
+            safe->applyFilter();
+            safe->statusLabel_.setText("Tags updated", juce::dontSendNotification);
         }), true);
+    tagEntry->focusSoon();
+}
+
+void PatchBrowserPanel::setTagFilter(const juce::StringArray& tags, bool untaggedOnly)
+{
+    tagFilter_    = untaggedOnly ? juce::StringArray() : tags;
+    untaggedOnly_ = untaggedOnly;
+    applyFilter();
+}
+
+void PatchBrowserPanel::updateTagFilterButton()
+{
+    btnTags_.setButtonText(untaggedOnly_           ? juce::String("No tags")
+                         : tagFilter_.isEmpty()    ? juce::String("TAGS")
+                         : tagFilter_.size() == 1  ? tagFilter_[0]
+                                                   : juce::String(tagFilter_.size()) + " tags");
+    btnTags_.setToggleState(untaggedOnly_ || !tagFilter_.isEmpty(), juce::dontSendNotification);
+}
+
+// Ticking several tags narrows the list to patches that have all of them.
+void PatchBrowserPanel::showTagFilterMenu()
+{
+    juce::Component::SafePointer<PatchBrowserPanel> safe(this);
+    juce::PopupMenu menu;
+    menu.addItem("Show all", true, tagFilter_.isEmpty() && !untaggedOnly_,
+                 [safe] { if (safe != nullptr) safe->setTagFilter({}); });
+    menu.addItem("Without tags", true, untaggedOnly_,
+                 [safe] { if (safe != nullptr) safe->setTagFilter({}, true); });
+    menu.addSeparator();
+    const auto all = library_.getAllTags();
+    if (all.empty()) menu.addItem("No tags yet: select patches and press Tag", false, false, nullptr);
+    for (const auto& [tag, count] : all)
+        menu.addItem(tag + "  (" + juce::String(count) + ")", true, tagFilter_.contains(tag),
+                     [safe, name = tag] {
+                         if (safe == nullptr) return;
+                         auto tags = safe->tagFilter_;
+                         if (tags.contains(name)) tags.removeString(name); else tags.add(name);
+                         safe->setTagFilter(tags);
+                     });
+    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(btnTags_));
 }
 
 void PatchBrowserPanel::updateFolderLabel()
