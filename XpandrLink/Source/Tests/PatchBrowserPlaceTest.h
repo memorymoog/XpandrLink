@@ -123,7 +123,13 @@ public:
             panel.setTagFilter({});
             search->setText("qzplu", true); EditorStateTest::pump(50);
             expectEquals(panel.getNumRows(), 1, "the search box finds tags too");
-            search->setText("", true); EditorStateTest::pump(50);
+            juce::Button* clear = nullptr;
+            for (auto* c : panel.getChildren())
+                if (auto* b = dynamic_cast<juce::Button*>(c)) if (b->getName() == "Clear search") clear = b;
+            expect(clear != nullptr && clear->isVisible());
+            clear->onClick(); EditorStateTest::pump(50);
+            expect(search->isEmpty() && !clear->isVisible());
+            expect(panel.getNumRows() >= 60);
 
             // Saving over a patch, renaming it and reopening the library all keep its tags.
             const auto bytes = MultiTransferTest::makePatch("QZ03", 99);

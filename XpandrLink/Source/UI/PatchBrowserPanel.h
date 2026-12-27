@@ -80,6 +80,20 @@ private:
 
     juce::TextButton  btnPrev_, btnNext_;
     juce::TextEditor  searchBox_;
+
+    // The x inside the search box.
+    struct ClearButton : juce::Button
+    {
+        ClearButton() : juce::Button("Clear search") { setMouseCursor(juce::MouseCursor::PointingHandCursor); }
+        void paintButton(juce::Graphics& g, bool over, bool) override
+        {
+            const auto c = getLocalBounds().toFloat().withSizeKeepingCentre(8.0f, 8.0f);
+            g.setColour(over ? juce::Colours::white : juce::Colour(0xff888888));
+            g.drawLine({ c.getTopLeft(), c.getBottomRight() }, 1.5f);
+            g.drawLine({ c.getTopRight(), c.getBottomLeft() }, 1.5f);
+        }
+    };
+    ClearButton       btnClearSearch_;
     juce::TextButton  btnAll_, btnFav_, btnSort_, btnTags_, btnClose_;
     juce::ListBox     listBox_;
     juce::TextButton  btnImport_, btnSave_, btnSaveAs_, btnRename_, btnRemove_, btnRemoveDupes_, btnStore_, btnTag_;

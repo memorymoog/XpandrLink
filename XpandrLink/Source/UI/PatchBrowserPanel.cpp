@@ -23,9 +23,20 @@ PatchBrowserPanel::PatchBrowserPanel(PatchLibrary& library, MidiEngine& engine)
     searchBox_.setColour(juce::TextEditor::textColourId,         juce::Colour(0xffcccccc));
     searchBox_.setColour(juce::TextEditor::outlineColourId,      juce::Colour(0xff3a3a3a));
     searchBox_.setColour(juce::TextEditor::focusedOutlineColourId, juce::Colour(0xff55afd2));
-    searchBox_.onTextChange = [this] { applyFilter(); };
+    searchBox_.onTextChange = [this] {
+        btnClearSearch_.setVisible(!searchBox_.isEmpty());
+        applyFilter();
+    };
     searchBox_.onEscapeKey  = [this] { if (onClose) onClose(); };
+    searchBox_.setBorder({ 1, 1, 1, 22 });      // text stops before the x
     addAndMakeVisible(searchBox_);
+    btnClearSearch_.setWantsKeyboardFocus(false);
+    btnClearSearch_.onClick = [this] {
+        searchBox_.setText({}, false);          // clear() reports no change, so do it here
+        searchBox_.onTextChange();
+        searchBox_.grabKeyboardFocus();
+    };
+    addChildComponent(btnClearSearch_);
 
     // Filter buttons — [All] and [★]
     setupFilterBtn(btnAll_,  "ALL");
@@ -191,6 +202,7 @@ void PatchBrowserPanel::resized()
     btnNext_.setBounds(header.removeFromLeft(28));
     header.removeFromLeft(5);
     searchBox_.setBounds(header);
+    btnClearSearch_.setBounds(header.removeFromRight(22));
 
     // Status area — two rows: patch count + folder path.
     auto status = r.removeFromBottom(kStatusH);
